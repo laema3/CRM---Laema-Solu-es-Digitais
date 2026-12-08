@@ -1,0 +1,1299 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Bell,
+  Building2,
+  Calendar,
+  CalendarClock,
+  Clock,
+  Download,
+  FileText,
+  Mail,
+  Moon,
+  Plus,
+  Save,
+  ShieldAlert,
+  Sun,
+  Tag,
+  Trash2,
+  Zap,
+} from 'lucide-react';
+import { useCrm } from '../context/CrmContext';
+import { BusinessHoursConfig, CompanyNiche, UserRole } from '../types/crm';
+import {
+  downloadFile,
+  evaluateBusinessHours,
+  interpolateTemplate,
+} from '../utils/crmHelpers';
+
+type ConfigTab =
+  | 'empresa'
+  | 'horarios'
+  | 'convites'
+  | 'etiquetas'
+  | 'followup'
+  | 'rapidas'
+  | 'notificacoes'
+  | 'lgpd'
+  | 'modelos';
+
+export const ConfiguracoesScreen: React.FC = () => {
+  const {
+    activeCompany,
+    updateActiveCompany,
+    addNotification,
+    logAudit,
+    showToast,
+    configInitialTab,
+    clearConfigInitialTab,
+  } = useCrm();
+
+  const [tab, setTab] = useState<ConfigTab>('empresa');
+
+  useEffect(() => {
+    if (configInitialTab) {
+      setTab(configInitialTab as ConfigTab);
+      clearConfigInitialTab();
+    }
+  }, [configInitialTab, clearConfigInitialTab]);
+
+  // Empresa form
+  const [compName, setCompName] = useState(activeCompany.name);
+  const [compCnpj, setCompCnpj] = useState(activeCompany.cnpj);
+  const [compNiche, setCompNiche] = useState<CompanyNiche>(activeCompany.niche);
+
+  // Horários de atendimento form
+  const [hoursDraft, setHoursDraft] = useState<BusinessHoursConfig>(
+    activeCompany.businessHours
+  );
+  const [newHolidayDate, setNewHolidayDate] = useState('');
+  const [newHolidayName, setNewHolidayName] = useState('');
+
+  // Invite form
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<UserRole>('usuario');
+  const [inviteSector, setInviteSector] = useState(
+    activeCompany.sectors[0]?.name || 'Comercial'
+  );
+
+  // Tag form
+  const [newTagName, setNewTagName] = useState('');
+  const [newTagColor, setNewTagColor] = useState('#6D28D9');
+
+  // Quick reply form
+  const [qrShortcut, setQrShortcut] = useState('/');
+  const [qrTitle, setQrTitle] = useState('');
+  const [qrContent, setQrContent] = useState('');
+
+  // LGPD target contact
+  const [lgpdContactId, setLgpdContactId] = useState(
+    activeCompany.contacts[0]?.id || ''
+  );
+
+  const tabs: {
+    id: ConfigTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'empresa', label: 'Dados da empresa', icon: Building2 },
+    { id: 'horarios', label: 'Horários de atendimento', icon: Clock },
+    { id: 'convites', label: 'Usuários e convites', icon: Mail },
+    { id: 'etiquetas', label: 'Etiquetas', icon: Tag },
+    { id: 'followup', label: 'Regras de follow-up', icon: CalendarClock },
+    { id: 'rapidas', label: 'Respostas rápidas (/)', icon: Zap },
+    { id: 'notificacoes', label: 'Notificações', icon: Bell },
+    { id: 'lgpd', label: 'Privacidade e LGPD', icon: ShieldAlert },
+    { id: 'modelos', label: 'Modelos de mensagens', icon: FileText },
+  ];
+
+  const liveHoursStatus = evaluateBusinessHours(hoursDraft);
+
+  const handleSaveBusinessHours = () => {
+    updateActiveCompany((comp) => ({
+      ...comp,
+      businessHours: hoursDraft,
+    }));
+    logAudit('Atualizou horários de atendimento e mensagem fora de expediente', activeCompany.name);
+    showToast('Horários de atendimento e mensagem fora de horário salvos!', 'success');
+  };
+
+  const handleApplyStandardWeek = () => {
+    setHoursDraft((prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayIndex >= 1 && d.dayIndex <= 5
+          ? {
+              ...d,
+              enabled: true,
+              openTime: '08:00',
+              closeTime: '18:00',
+              hasBreak: true,
+              breakStart: '12:00',
+              breakEnd: '13:00',
+            }
+          : d
+      ),
+    }));
+    showToast('Horário comercial (08:00 às 18:00) aplicado de segunda a sexta.', 'info');
+  };
+
+  const handleAddHoliday = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newHolidayDate || !newHolidayName.trim()) return;
+    setHoursDraft((prev) => ({
+      ...prev,
+      holidays: [
+        ...prev.holidays,
+        {
+          id: `hol-${Date.now()}`,
+          date: newHolidayDate,
+          name: newHolidayName.trim(),
+        },
+      ],
+    }));
+    setNewHolidayDate('');
+    setNewHolidayName('');
+  };
+
+  const insertOutHoursVar = (token: string) => {
+    setHoursDraft((prev) => ({
+      ...prev,
+      outOfHoursMessage: `${prev.outOfHoursMessage}${
+        prev.outOfHoursMessage.endsWith(' ') ? '' : ' '
+      }${token}`,
+    }));
+  };
+
+  const handleSaveCompany = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateActiveCompany((comp) => ({
+      ...comp,
+      name: compName.trim() || comp.name,
+      cnpj: compCnpj.trim() || comp.cnpj,
+      niche: compNiche,
+    }));
+    logAudit('Atualizou dados cadastrais e nicho da empresa', compName);
+    showToast('Dados da empresa atualizados com sucesso!', 'success');
+  };
+
+  const handleSendInvite = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    updateActiveCompany((comp) => ({
+      ...comp,
+      invites: [
+        {
+          id: `invt-${Date.now()}`,
+          email: inviteEmail.trim(),
+          role: inviteRole,
+          sectorName: inviteSector,
+          sentAt: new Date().toLocaleDateString('pt-BR'),
+        },
+        ...comp.invites,
+      ],
+    }));
+    logAudit(`Enviou convite (${inviteRole})`, inviteEmail.trim());
+    setInviteEmail('');
+    showToast('Convite enviado por e-mail!', 'success');
+  };
+
+  const handleAddTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTagName.trim()) return;
+    updateActiveCompany((comp) => ({
+      ...comp,
+      tags: [
+        ...comp.tags,
+        { id: `tag-${Date.now()}`, name: newTagName.trim(), color: newTagColor },
+      ],
+    }));
+    setNewTagName('');
+    showToast('Etiqueta criada.', 'success');
+  };
+
+  const handleRemoveTag = (id: string) => {
+    updateActiveCompany((comp) => ({
+      ...comp,
+      tags: comp.tags.filter((t) => t.id !== id),
+    }));
+  };
+
+  const handleAddQuickReply = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qrShortcut.trim() || !qrContent.trim()) return;
+    const normalized = qrShortcut.startsWith('/')
+      ? qrShortcut.trim()
+      : `/${qrShortcut.trim()}`;
+    updateActiveCompany((comp) => ({
+      ...comp,
+      quickReplies: [
+        ...comp.quickReplies,
+        {
+          id: `qr-${Date.now()}`,
+          shortcut: normalized,
+          title: qrTitle.trim() || normalized,
+          content: qrContent.trim(),
+        },
+      ],
+    }));
+    setQrShortcut('/');
+    setQrTitle('');
+    setQrContent('');
+    showToast(`Resposta rápida ${normalized} adicionada.`, 'success');
+  };
+
+  const handleExportLgpdContact = () => {
+    const contact = activeCompany.contacts.find((c) => c.id === lgpdContactId);
+    if (!contact) return;
+    const convs = activeCompany.conversations.filter(
+      (c) => c.contactId === contact.id
+    );
+    const payload = JSON.stringify(
+      {
+        empresa: activeCompany.name,
+        exportadoEm: new Date().toISOString(),
+        titular: contact,
+        conversas: convs,
+      },
+      null,
+      2
+    );
+    downloadFile(
+      payload,
+      `lgpd_dados_${contact.name.toLowerCase().replace(/\s+/g, '_')}.json`,
+      'application/json;charset=utf-8'
+    );
+    logAudit('Exportou pacote de dados pessoais (LGPD)', contact.name);
+    showToast(`Dados de ${contact.name} exportados e registrados no histórico.`, 'success');
+  };
+
+  const handleDeleteLgpdContact = () => {
+    const contact = activeCompany.contacts.find((c) => c.id === lgpdContactId);
+    if (!contact) return;
+    updateActiveCompany((comp) => ({
+      ...comp,
+      contacts: comp.contacts.filter((c) => c.id !== contact.id),
+      conversations: comp.conversations.filter((c) => c.contactId !== contact.id),
+      followups: comp.followups.filter((f) => f.contactId !== contact.id),
+    }));
+    logAudit('Excluiu definitivamente dados do titular (LGPD)', contact.name);
+    setLgpdContactId(
+      activeCompany.contacts.find((c) => c.id !== contact.id)?.id || ''
+    );
+    showToast(
+      `Dados de ${contact.name} removidos e registrados na auditoria LGPD.`,
+      'warning'
+    );
+  };
+
+  return (
+    <div className="p-4 lg:p-6 max-w-[1440px] mx-auto space-y-6">
+      <div>
+        <h2 className="font-display text-xl font-bold text-slate-900">
+          Configurações da empresa
+        </h2>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Personalize identidade, etiquetas, respostas rápidas, notificações, modelos e conformidade LGPD.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Sub-navigation */}
+        <aside className="lg:col-span-3 bg-white border border-slate-200/80 rounded-[12px] p-2 space-y-0.5">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors text-left ${
+                  active
+                    ? 'bg-purple-50 text-[#6D28D9] font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Active Settings Content */}
+        <div className="lg:col-span-9 bg-white border border-slate-200/80 rounded-[12px] p-6">
+          {/* 1. Dados da empresa */}
+          {tab === 'empresa' && (
+            <form onSubmit={handleSaveCompany} className="space-y-4 max-w-xl">
+              <h3 className="font-display font-bold text-base text-slate-900">
+                Dados cadastrais e nicho de atuação
+              </h3>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nome da empresa
+                </label>
+                <input
+                  type="text"
+                  value={compName}
+                  onChange={(e) => setCompName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  CNPJ
+                </label>
+                <input
+                  type="text"
+                  value={compCnpj}
+                  onChange={(e) => setCompCnpj(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nicho da empresa (adapta campos dos contatos)
+                </label>
+                <select
+                  value={compNiche}
+                  onChange={(e) => setCompNiche(e.target.value as CompanyNiche)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="controle_de_pragas">Controle de pragas</option>
+                  <option value="madeireira">Madeireira</option>
+                  <option value="supermercado">Supermercado</option>
+                  <option value="outro">Outro</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium"
+              >
+                <Save className="w-4 h-4" />
+                Salvar dados da empresa
+              </button>
+            </form>
+          )}
+
+          {/* 1.5 Horários de atendimento e mensagem fora de horário */}
+          {tab === 'horarios' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display font-bold text-base text-slate-900">
+                    Horários de atendimento e ausência
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Defina os dias e horários de expediente para disparar a mensagem automática fora do horário.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveBusinessHours}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <Save className="w-4 h-4" />
+                  Salvar horários e mensagem
+                </button>
+              </div>
+
+              {/* Live Current Status */}
+              <div
+                className={`p-3.5 rounded-[10px] border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                  liveHoursStatus.isOpen
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-950'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  {liveHoursStatus.isOpen ? (
+                    <Sun className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-amber-600 shrink-0" />
+                  )}
+                  <div>
+                    <span className="font-bold">
+                      {liveHoursStatus.isOpen
+                        ? 'Agora: Dentro do horário de atendimento'
+                        : 'Agora: Fora do horário de atendimento'}
+                    </span>
+                    <span className="ml-1.5 opacity-80">
+                      · {liveHoursStatus.reason}
+                    </span>
+                  </div>
+                </div>
+                <span className="text-[11px] font-medium opacity-80 tabular-nums">
+                  Fuso: Brasília (GMT-3)
+                </span>
+              </div>
+
+              {/* Weekly Schedule */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-slate-800">
+                    Grade semanal de expediente
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleApplyStandardWeek}
+                    className="text-xs font-semibold text-[#6D28D9] hover:underline"
+                  >
+                    Aplicar padrão comercial (Seg–Sex, 08h às 18h)
+                  </button>
+                </div>
+
+                <div className="border border-slate-200 rounded-[10px] divide-y divide-slate-100">
+                  {hoursDraft.days.map((day) => (
+                    <div
+                      key={day.dayIndex}
+                      className={`p-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3 ${
+                        day.enabled ? 'bg-white' : 'bg-slate-50/80'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-[165px]">
+                        <input
+                          type="checkbox"
+                          checked={day.enabled}
+                          onChange={(e) =>
+                            setHoursDraft((prev) => ({
+                              ...prev,
+                              days: prev.days.map((d) =>
+                                d.dayIndex === day.dayIndex
+                                  ? { ...d, enabled: e.target.checked }
+                                  : d
+                              ),
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#6D28D9]"
+                        />
+                        <span
+                          className={`text-xs font-semibold ${
+                            day.enabled ? 'text-slate-900' : 'text-slate-400'
+                          }`}
+                        >
+                          {day.label}
+                        </span>
+                      </div>
+
+                      {day.enabled ? (
+                        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-slate-500">Das</span>
+                            <input
+                              type="time"
+                              value={day.openTime}
+                              onChange={(e) =>
+                                setHoursDraft((prev) => ({
+                                  ...prev,
+                                  days: prev.days.map((d) =>
+                                    d.dayIndex === day.dayIndex
+                                      ? { ...d, openTime: e.target.value }
+                                      : d
+                                  ),
+                                }))
+                              }
+                              className="rounded-md border border-slate-300 px-2 py-1 text-xs tabular-nums"
+                            />
+                            <span className="text-slate-500">às</span>
+                            <input
+                              type="time"
+                              value={day.closeTime}
+                              onChange={(e) =>
+                                setHoursDraft((prev) => ({
+                                  ...prev,
+                                  days: prev.days.map((d) =>
+                                    d.dayIndex === day.dayIndex
+                                      ? { ...d, closeTime: e.target.value }
+                                      : d
+                                  ),
+                                }))
+                              }
+                              className="rounded-md border border-slate-300 px-2 py-1 text-xs tabular-nums"
+                            />
+                          </div>
+
+                          <span className="text-slate-300 hidden sm:inline">|</span>
+
+                          <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={day.hasBreak}
+                              onChange={(e) =>
+                                setHoursDraft((prev) => ({
+                                  ...prev,
+                                  days: prev.days.map((d) =>
+                                    d.dayIndex === day.dayIndex
+                                      ? { ...d, hasBreak: e.target.checked }
+                                      : d
+                                  ),
+                                }))
+                              }
+                              className="accent-[#6D28D9]"
+                            />
+                            <span>Intervalo</span>
+                          </label>
+
+                          {day.hasBreak && (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="time"
+                                value={day.breakStart}
+                                onChange={(e) =>
+                                  setHoursDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d) =>
+                                      d.dayIndex === day.dayIndex
+                                        ? { ...d, breakStart: e.target.value }
+                                        : d
+                                    ),
+                                  }))
+                                }
+                                className="rounded-md border border-slate-300 px-2 py-1 text-xs tabular-nums"
+                              />
+                              <span className="text-slate-400">–</span>
+                              <input
+                                type="time"
+                                value={day.breakEnd}
+                                onChange={(e) =>
+                                  setHoursDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d) =>
+                                      d.dayIndex === day.dayIndex
+                                        ? { ...d, breakEnd: e.target.value }
+                                        : d
+                                    ),
+                                  }))
+                                }
+                                className="rounded-md border border-slate-300 px-2 py-1 text-xs tabular-nums"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">
+                          Fechado (mensagem fora do horário ativa o dia todo)
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Out-of-hours Message Configuration */}
+              <div className="p-4 rounded-[12px] bg-[#F4F6F8] border border-slate-200/80 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-display font-bold text-sm text-slate-900">
+                      Mensagem automática fora do horário
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Enviada automaticamente quando um cliente chamar fora do expediente, no intervalo ou em feriados.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={hoursDraft.outOfHoursEnabled}
+                    onClick={() =>
+                      setHoursDraft((p) => ({
+                        ...p,
+                        outOfHoursEnabled: !p.outOfHoursEnabled,
+                      }))
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${
+                      hoursDraft.outOfHoursEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                        hoursDraft.outOfHoursEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500">Variáveis:</span>
+                  <button
+                    type="button"
+                    onClick={() => insertOutHoursVar('{empresa}')}
+                    className="px-2 py-1 rounded-md bg-purple-50 text-[#6D28D9] text-[11px] font-semibold hover:bg-purple-100"
+                  >
+                    + {'{empresa}'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertOutHoursVar('{horario_retorno}')}
+                    className="px-2 py-1 rounded-md bg-purple-50 text-[#6D28D9] text-[11px] font-semibold hover:bg-purple-100"
+                  >
+                    + {'{horario_retorno}'}
+                  </button>
+                </div>
+
+                <textarea
+                  rows={3}
+                  value={hoursDraft.outOfHoursMessage}
+                  onChange={(e) =>
+                    setHoursDraft((p) => ({
+                      ...p,
+                      outOfHoursMessage: e.target.value,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-[#6D28D9]"
+                />
+
+                <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hoursDraft.includeMenuOutOfHours}
+                    onChange={(e) =>
+                      setHoursDraft((p) => ({
+                        ...p,
+                        includeMenuOutOfHours: e.target.checked,
+                      }))
+                    }
+                    className="w-4 h-4 accent-[#6D28D9]"
+                  />
+                  <span>
+                    Enviar também o menu numerado de opções (do Atendimento automático) logo abaixo da mensagem de ausência
+                  </span>
+                </label>
+
+                {/* Live WhatsApp Preview Bubble */}
+                <div className="rounded-[10px] whatsapp-canvas p-3.5 border border-slate-200">
+                  <div className="text-[10px] font-semibold text-slate-500 mb-1.5">
+                    Prévia do que o cliente recebe fora do horário
+                  </div>
+                  <div className="bg-white rounded-[10px] px-3 py-2.5 text-xs text-slate-800 shadow-2xs max-w-lg whitespace-pre-wrap leading-relaxed">
+                    {interpolateTemplate(hoursDraft.outOfHoursMessage, {
+                      empresa: activeCompany.name,
+                      horario_retorno: liveHoursStatus.nextOpeningLabel,
+                    })}
+                    {hoursDraft.includeMenuOutOfHours &&
+                      activeCompany.chatbot.options.length > 0 && (
+                        <div className="mt-2.5 pt-2 border-t border-slate-100 text-slate-700 space-y-0.5">
+                          {activeCompany.chatbot.options.map((o) => (
+                            <div key={o.id}>
+                              <strong>{o.number}</strong> – {o.label}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Holidays / Closed Dates */}
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-slate-500" />
+                  <h4 className="text-xs font-bold text-slate-800">
+                    Feriados e datas fechadas (dia inteiro fora de horário)
+                  </h4>
+                </div>
+                <form
+                  onSubmit={handleAddHoliday}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    type="date"
+                    required
+                    value={newHolidayDate}
+                    onChange={(e) => setNewHolidayDate(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs tabular-nums"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={newHolidayName}
+                    onChange={(e) => setNewHolidayName(e.target.value)}
+                    placeholder="Nome do feriado ou recesso (ex.: Carnaval)"
+                    className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Adicionar data
+                  </button>
+                </form>
+
+                {hoursDraft.holidays.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {hoursDraft.holidays.map((hol) => (
+                      <div
+                        key={hol.id}
+                        className="flex items-center justify-between px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-900 tabular-nums">
+                            {hol.date.split('-').reverse().join('/')}
+                          </span>
+                          <span className="text-slate-600"> · {hol.name}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHoursDraft((prev) => ({
+                              ...prev,
+                              holidays: prev.holidays.filter((h) => h.id !== hol.id),
+                            }))
+                          }
+                          className="text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 2. Usuários e convites */}
+          {tab === 'convites' && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Convidar novos membros por e-mail
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  O convidado receberá um link para criar sua senha e acessar a empresa.
+                </p>
+              </div>
+              <form
+                onSubmit={handleSendInvite}
+                className="grid grid-cols-1 sm:grid-cols-12 gap-3"
+              >
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="novo.atendente@empresa.com.br"
+                  className="sm:col-span-5 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as UserRole)}
+                  className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="usuario">Usuário</option>
+                  <option value="master">Master</option>
+                </select>
+                <select
+                  value={inviteSector}
+                  onChange={(e) => setInviteSector(e.target.value)}
+                  className="sm:col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  {activeCompany.sectors.map((s) => (
+                    <option key={s.id} value={s.name}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="sm:col-span-2 px-3 py-2 rounded-lg bg-[#6D28D9] text-white text-xs font-semibold hover:bg-[#5B21B6]"
+                >
+                  Enviar convite
+                </button>
+              </form>
+
+              <div className="border-t border-slate-100 pt-4">
+                <h4 className="text-xs font-semibold text-slate-500 mb-2">
+                  Convites pendentes ({activeCompany.invites.length})
+                </h4>
+                {activeCompany.invites.length === 0 ? (
+                  <p className="text-xs text-slate-400">Nenhum convite pendente.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {activeCompany.invites.map((inv) => (
+                      <div
+                        key={inv.id}
+                        className="py-2.5 flex items-center justify-between text-xs"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-900">
+                            {inv.email}
+                          </span>
+                          <span className="text-slate-500">
+                            {' '}
+                            · {inv.role === 'master' ? 'Master' : 'Usuário'} ·{' '}
+                            {inv.sectorName}
+                          </span>
+                        </div>
+                        <span className="text-slate-400 tabular-nums">
+                          Enviado em {inv.sentAt}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 3. Etiquetas coloridas */}
+          {tab === 'etiquetas' && (
+            <div className="space-y-5">
+              <h3 className="font-display font-bold text-base text-slate-900">
+                Etiquetas coloridas de segmentação
+              </h3>
+              <form
+                onSubmit={handleAddTag}
+                className="flex flex-wrap items-center gap-2.5"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                  placeholder="Nova etiqueta (ex.: Contrato Anual)"
+                  className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  type="color"
+                  value={newTagColor}
+                  onChange={(e) => setNewTagColor(e.target.value)}
+                  className="w-10 h-9 rounded-lg border border-slate-300 cursor-pointer"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6D28D9] text-white text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  Adicionar
+                </button>
+              </form>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                {activeCompany.tags.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between px-3 py-2.5 rounded-lg border border-slate-200 bg-[#F4F6F8]"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="w-3 h-3 rounded-full"
+                        style={{ backgroundColor: t.color }}
+                      />
+                      <span className="text-xs font-semibold text-slate-800">
+                        {t.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTag(t.id)}
+                      className="text-slate-400 hover:text-red-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 4. Regras de follow-up */}
+          {tab === 'followup' && (
+            <div className="space-y-4 max-w-lg">
+              <h3 className="font-display font-bold text-base text-slate-900">
+                Parâmetros de follow-up automático
+              </h3>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Dias sem interação para avisar lead parado (borda laranja no Funil)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={activeCompany.settings.followupStaleDays}
+                  onChange={(e) =>
+                    updateActiveCompany((comp) => ({
+                      ...comp,
+                      settings: {
+                        ...comp.settings,
+                        followupStaleDays: Number(e.target.value) || 3,
+                      },
+                    }))
+                  }
+                  className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Janela de horário para envios automáticos
+                </label>
+                <input
+                  type="text"
+                  value={activeCompany.settings.followupAutoHours}
+                  onChange={(e) =>
+                    updateActiveCompany((comp) => ({
+                      ...comp,
+                      settings: {
+                        ...comp.settings,
+                        followupAutoHours: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => showToast('Regras de follow-up salvas!', 'success')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] text-white text-sm font-medium"
+              >
+                <Save className="w-4 h-4" />
+                Salvar regras
+              </button>
+            </div>
+          )}
+
+          {/* 5. Respostas rápidas (/) */}
+          {tab === 'rapidas' && (
+            <div className="space-y-5">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Respostas rápidas acionadas com &ldquo;/&rdquo;
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Digite o atalho na Caixa de entrada para inserir a mensagem instantaneamente.
+                </p>
+              </div>
+              <form
+                onSubmit={handleAddQuickReply}
+                className="p-4 rounded-[10px] bg-[#F4F6F8] border border-slate-200 space-y-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={qrShortcut}
+                    onChange={(e) => setQrShortcut(e.target.value)}
+                    placeholder="/endereco"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                  />
+                  <input
+                    type="text"
+                    value={qrTitle}
+                    onChange={(e) => setQrTitle(e.target.value)}
+                    placeholder="Título descritivo"
+                    className="sm:col-span-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={qrContent}
+                  onChange={(e) => setQrContent(e.target.value)}
+                  placeholder="Conteúdo completo da resposta rápida..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6D28D9] text-white text-xs font-semibold"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Adicionar resposta rápida
+                </button>
+              </form>
+
+              <div className="space-y-2.5">
+                {activeCompany.quickReplies.map((qr) => (
+                  <div
+                    key={qr.id}
+                    className="p-3.5 rounded-lg border border-slate-200 flex items-start justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-[#6D28D9]">
+                          {qr.shortcut}
+                        </span>
+                        <span className="text-xs font-medium text-slate-700">
+                          · {qr.title}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">{qr.content}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveCompany((comp) => ({
+                          ...comp,
+                          quickReplies: comp.quickReplies.filter((x) => x.id !== qr.id),
+                        }))
+                      }
+                      className="text-slate-400 hover:text-red-600 shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 6. Notificações */}
+          {tab === 'notificacoes' && (
+            <div className="space-y-4 max-w-xl">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Alertas e notificações
+                </h3>
+                <button
+                  type="button"
+                  onClick={() =>
+                    addNotification({
+                      type: 'mensagem',
+                      title: 'Teste de alerta sonoro Laema',
+                      description: 'Som e notificação do navegador funcionando corretamente.',
+                      time: 'agora',
+                      targetSection: 'configuracoes',
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Testar alerta agora
+                </button>
+              </div>
+              {(
+                [
+                  ['notifySound', 'Alerta sonoro ao receber mensagem ou transferência'],
+                  ['notifyBrowser', 'Notificação no navegador / celular'],
+                  ['notifyTransfer', 'Aviso imediato de conversa transferida para mim'],
+                  ['notifyDailyEmail', 'Resumo diário de atendimentos e boletos por e-mail'],
+                ] as const
+              ).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex items-center justify-between gap-4 p-3.5 rounded-lg bg-[#F4F6F8] border border-slate-200/70 cursor-pointer"
+                >
+                  <span className="text-xs font-medium text-slate-800">{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={activeCompany.settings[key]}
+                    onChange={(e) =>
+                      updateActiveCompany((comp) => ({
+                        ...comp,
+                        settings: { ...comp.settings, [key]: e.target.checked },
+                      }))
+                    }
+                    className="w-4 h-4 accent-[#6D28D9]"
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+
+          {/* 7. Privacidade e LGPD */}
+          {tab === 'lgpd' && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Privacidade e conformidade LGPD
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Proteja dados pessoais dos contatos e mantenha trilha completa de auditoria.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <label className="flex items-center justify-between gap-4 p-3.5 rounded-lg bg-[#F4F6F8] border border-slate-200/70 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      Parar mensagens automáticas quando o cliente responder &ldquo;SAIR&rdquo;
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Bloqueia follow-ups e lembretes automáticos imediatamente para o contato.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={activeCompany.settings.lgpdStopOnSair}
+                    onChange={(e) => {
+                      updateActiveCompany((comp) => ({
+                        ...comp,
+                        settings: { ...comp.settings, lgpdStopOnSair: e.target.checked },
+                      }));
+                      logAudit(
+                        `${e.target.checked ? 'Ativou' : 'Desativou'} bloqueio automático ao responder SAIR`,
+                        'LGPD'
+                      );
+                    }}
+                    className="w-4 h-4 accent-[#6D28D9]"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-4 p-3.5 rounded-lg bg-[#F4F6F8] border border-slate-200/70 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      Esconder parte do número de celular para perfil Usuário
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Exibe no formato (11) 9••••-8834 para atendentes sem perfil Master.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={activeCompany.settings.lgpdMaskPhone}
+                    onChange={(e) => {
+                      updateActiveCompany((comp) => ({
+                        ...comp,
+                        settings: { ...comp.settings, lgpdMaskPhone: e.target.checked },
+                      }));
+                      logAudit(
+                        `${e.target.checked ? 'Ativou' : 'Desativou'} mascaramento de celular para Usuário`,
+                        'LGPD'
+                      );
+                    }}
+                    className="w-4 h-4 accent-[#6D28D9]"
+                  />
+                </label>
+
+                <div className="p-3.5 rounded-lg bg-[#F4F6F8] border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      Tempo de retenção das conversas
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Após este prazo, históricos antigos são anonimizados automaticamente.
+                    </div>
+                  </div>
+                  <select
+                    value={activeCompany.settings.lgpdRetentionMonths}
+                    onChange={(e) => {
+                      const val = Number(e.target.value) as 12 | 24 | 60;
+                      updateActiveCompany((comp) => ({
+                        ...comp,
+                        settings: { ...comp.settings, lgpdRetentionMonths: val },
+                      }));
+                      logAudit(`Alterou retenção LGPD para ${val} meses`, 'LGPD');
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
+                  >
+                    <option value={12}>12 meses</option>
+                    <option value={24}>24 meses</option>
+                    <option value={60}>5 anos (60 meses)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Rights of the Data Subject */}
+              <div className="p-4 rounded-[10px] border border-slate-200 space-y-3">
+                <div className="text-xs font-bold text-slate-900">
+                  Direitos do titular: Exportar ou excluir dados de um contato
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <select
+                    value={lgpdContactId}
+                    onChange={(e) => setLgpdContactId(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                  >
+                    {activeCompany.contacts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} — {c.phone}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleExportLgpdContact}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Exportar dados
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteLgpdContact}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Excluir titular
+                  </button>
+                </div>
+              </div>
+
+              {/* Audit Log */}
+              <div>
+                <h4 className="text-xs font-bold text-slate-900 mb-2">
+                  Histórico de ações (Auditoria LGPD)
+                </h4>
+                <div className="border border-slate-200 rounded-[10px] divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                  {activeCompany.auditLogs.length === 0 ? (
+                    <div className="p-4 text-xs text-slate-400">
+                      Nenhuma ação registrada ainda.
+                    </div>
+                  ) : (
+                    activeCompany.auditLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-900">
+                            {log.actorName}
+                          </span>{' '}
+                          <span className="text-slate-600">{log.action}</span>{' '}
+                          <span className="text-slate-400">· {log.target}</span>
+                        </div>
+                        <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                          {log.timestamp}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 8. Modelos de mensagens */}
+          {tab === 'modelos' && (
+            <div className="space-y-4">
+              <h3 className="font-display font-bold text-base text-slate-900">
+                Modelos de mensagens prontos
+              </h3>
+              <div className="space-y-4">
+                {activeCompany.templates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="p-4 rounded-[10px] bg-[#F4F6F8] border border-slate-200/80 space-y-2"
+                  >
+                    <div className="text-xs font-bold text-slate-900">{tpl.name}</div>
+                    <textarea
+                      rows={2}
+                      value={tpl.content}
+                      onChange={(e) =>
+                        updateActiveCompany((comp) => ({
+                          ...comp,
+                          templates: comp.templates.map((t) =>
+                            t.id === tpl.id ? { ...t, content: e.target.value } : t
+                          ),
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                    />
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => showToast('Modelos de mensagens salvos!', 'success')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] text-white text-sm font-medium"
+              >
+                <Save className="w-4 h-4" />
+                Salvar todos os modelos
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
