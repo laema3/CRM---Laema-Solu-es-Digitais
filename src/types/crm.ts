@@ -266,6 +266,7 @@ export interface CompanyWorkspace {
   id: string;
   name: string;
   cnpj: string;
+  logoUrl?: string;
   niche: CompanyNiche;
   whatsapp: WhatsAppConnectionInfo;
   businessHours: BusinessHoursConfig;

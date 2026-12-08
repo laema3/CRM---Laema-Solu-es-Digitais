@@ -59,6 +59,7 @@ export const ConfiguracoesScreen: React.FC = () => {
   // Empresa form
   const [compName, setCompName] = useState(activeCompany.name);
   const [compCnpj, setCompCnpj] = useState(activeCompany.cnpj);
+  const [compLogoUrl, setCompLogoUrl] = useState(activeCompany.logoUrl || '');
   const [compNiche, setCompNiche] = useState<CompanyNiche>(activeCompany.niche);
 
   // Horários de atendimento form
@@ -163,12 +164,23 @@ export const ConfiguracoesScreen: React.FC = () => {
     }));
   };
 
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCompLogoUrl(reader.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSaveCompany = (e: React.FormEvent) => {
     e.preventDefault();
     updateActiveCompany((comp) => ({
       ...comp,
       name: compName.trim() || comp.name,
       cnpj: compCnpj.trim() || comp.cnpj,
+      logoUrl: compLogoUrl.trim() || undefined,
       niche: compNiche,
     }));
     logAudit('Atualizou dados cadastrais e nicho da empresa', compName);
@@ -349,6 +361,37 @@ export const ConfiguracoesScreen: React.FC = () => {
                   onChange={(e) => setCompCnpj(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Logo da empresa (Imagem ou URL)
+                </label>
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-[10px] border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                    {compLogoUrl ? (
+                      <img src={compLogoUrl} alt="Logo" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="font-display font-bold text-slate-400 text-lg">
+                        {compName ? compName.charAt(0).toUpperCase() : 'L'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex-1 space-y-1.5">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleLogoFileChange}
+                      className="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-purple-50 file:text-[#6D28D9] hover:file:bg-purple-100 cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={compLogoUrl}
+                      onChange={(e) => setCompLogoUrl(e.target.value)}
+                      placeholder="Ou cole a URL da imagem aqui"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">

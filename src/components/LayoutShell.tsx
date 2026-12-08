@@ -242,12 +242,16 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
       <div className="px-4 pt-4 pb-3 border-b border-slate-100">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-[10px] bg-[#6D28D9] text-white font-display font-bold text-lg flex items-center justify-center shrink-0 shadow-xs">
-              L
+            <div className="w-9 h-9 rounded-[10px] bg-[#6D28D9] text-white font-display font-bold text-lg flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+              {activeCompany.logoUrl ? (
+                <img src={activeCompany.logoUrl} alt={activeCompany.name} className="w-full h-full object-cover" />
+              ) : (
+                <span>{activeCompany.name ? activeCompany.name.charAt(0).toUpperCase() : 'L'}</span>
+              )}
             </div>
             <div className="min-w-0">
               <div className="font-display font-bold text-[15px] text-slate-900 leading-tight truncate">
-                Laema
+                {activeCompany.name}
               </div>
               <div className="text-[11px] text-slate-500 truncate">
                 Produtos e Serviços Digitais
