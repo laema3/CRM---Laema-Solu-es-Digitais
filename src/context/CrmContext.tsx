@@ -37,6 +37,8 @@ import {
   NotificationItem,
   SectionId,
   TeamUser,
+  ALL_MENU_SECTIONS,
+  isSectionAllowedForUser,
 } from '../types/crm';
 import {
   INITIAL_COMPANY,
@@ -1025,35 +1027,24 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const target = activeCompany.users.find((u) => u.id === userId);
     if (!target) return;
     setActiveUserIdState(userId);
-    const masterOnlySections: SectionId[] = [
-      'cobrancas',
-      'relatorios',
-      'setores',
-      'whatsapp',
-      'redes_sociais',
-      'configuracoes',
-    ];
-    if (target.role === 'usuario' && masterOnlySections.includes(activeSection)) {
-      setActiveSectionState('painel');
+
+    // If current section is not allowed for the new active user, redirect to their first permitted section
+    if (!isSectionAllowedForUser(target, activeSection)) {
+      const firstAllowed =
+        ALL_MENU_SECTIONS.find((s) => isSectionAllowedForUser(target, s.id))?.id ||
+        'caixa';
+      setActiveSectionState(firstAllowed);
     }
-    showToast(
-      `Perfil ativo: ${target.name} (${target.role === 'master' ? 'Master' : 'Usuário'})`,
-      'info'
-    );
+
+    const roleLabel = target.role === 'master' ? 'Master' : 'Atendente normal';
+    showToast(`Perfil ativo: ${target.name} (${roleLabel})`, 'info');
   };
 
   const setActiveSection = (section: SectionId) => {
-    const masterOnlySections: SectionId[] = [
-      'cobrancas',
-      'relatorios',
-      'setores',
-      'whatsapp',
-      'redes_sociais',
-      'configuracoes',
-    ];
-    if (activeUser.role === 'usuario' && masterOnlySections.includes(section)) {
+    if (!isSectionAllowedForUser(activeUser, section)) {
+      const sectionDef = ALL_MENU_SECTIONS.find((s) => s.id === section);
       showToast(
-        'Acesso restrito ao perfil Master. Altere o usuário no menu lateral para visualizar.',
+        `Acesso restrito: este usuário não possui permissão para acessar "${sectionDef?.label || 'este menu'}".`,
         'warning'
       );
       return;

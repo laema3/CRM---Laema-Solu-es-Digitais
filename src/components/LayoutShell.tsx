@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { NICHE_META } from '../data/seedData';
-import { SectionId } from '../types/crm';
+import { SectionId, isSectionAllowedForUser } from '../types/crm';
 
 export interface NavItemDef {
   id: SectionId;
@@ -182,6 +182,10 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
     [notifications]
   );
 
+  const visibleNavItems = useMemo(() => {
+    return NAV_ITEMS.filter((item) => isSectionAllowedForUser(activeUser, item.id));
+  }, [activeUser]);
+
   const getBadgeCount = (id: SectionId): number => {
     if (id === 'caixa') return unreadInboxCount;
     if (id === 'followups') return pendingFollowupsCount;
@@ -265,7 +269,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
               className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors text-left shadow-2xs"
             >
               <span className="text-xs font-medium text-slate-800 truncate">
-                {activeUser.name} · {activeUser.role === 'master' ? 'Master' : 'Usuário'}
+                {activeUser.name} · {activeUser.role === 'master' ? 'Master' : 'Atendente normal'}
               </span>
               <ChevronDown
                 className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${
@@ -291,7 +295,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                       u.id === activeUser.id ? 'bg-purple-50 text-[#6D28D9] font-semibold' : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    <span className="truncate">{u.name} ({u.role === 'master' ? 'Master' : 'Usuário'})</span>
+                    <span className="truncate">{u.name} ({u.role === 'master' ? 'Master' : 'Atendente normal'})</span>
                     {u.id === activeUser.id && <span className="text-[10px] text-emerald-600 font-bold">Ativo</span>}
                   </button>
                 ))}
@@ -314,58 +318,61 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </div>
       </div>
 
-      {/* Navigation Links */}
+      {/* Navigation Links (Filtered by User Permissions) */}
       <nav className="flex-1 overflow-y-auto px-3 py-1 space-y-0.5">
-        {NAV_ITEMS.map((item) => {
-          const isActive = activeSection === item.id;
-          const badge = getBadgeCount(item.id);
-          const locked = item.masterOnly && activeUser.role === 'usuario';
+        {visibleNavItems.length > 0 ? (
+          visibleNavItems.map((item) => {
+            const isActive = activeSection === item.id;
+            const badge = getBadgeCount(item.id);
 
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelectSection(item.id)}
-              className={`w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs sm:text-[13px] transition-colors ${
-                isActive
-                  ? 'bg-[#DCFCE7] text-[#065F46] font-semibold'
-                  : locked
-                  ? 'text-slate-400 hover:bg-slate-50 cursor-not-allowed font-medium'
-                  : 'text-slate-700 hover:bg-slate-100/70 hover:text-slate-900 font-medium'
-              }`}
-            >
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: locked ? '#CBD5E1' : item.dotColor }}
-              />
-              <span className="truncate flex-1 text-left">{item.label}</span>
-              {locked ? (
-                <Lock className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-              ) : badge > 0 ? (
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectSection(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs sm:text-[13px] transition-colors ${
+                  isActive
+                    ? 'bg-[#DCFCE7] text-[#065F46] font-semibold'
+                    : 'text-slate-700 hover:bg-slate-100/70 hover:text-slate-900 font-medium'
+                }`}
+              >
                 <span
-                  className={`tabular-nums text-xs font-bold px-2 py-0.5 rounded-full text-white shrink-0 leading-none ${
-                    isActive
-                      ? 'bg-[#15803D]'
-                      : item.badgeBg || 'bg-slate-500'
-                  }`}
-                >
-                  {badge}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: item.dotColor }}
+                />
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {badge > 0 && (
+                  <span
+                    className={`tabular-nums text-xs font-bold px-2 py-0.5 rounded-full text-white shrink-0 leading-none ${
+                      isActive
+                        ? 'bg-[#15803D]'
+                        : item.badgeBg || 'bg-slate-500'
+                    }`}
+                  >
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })
+        ) : (
+          <div className="p-3 text-center text-xs text-slate-400">
+            Nenhum menu liberado para este perfil.
+          </div>
+        )}
       </nav>
 
       {/* Minimal WhatsApp connection footer */}
       <div className="p-3 border-t border-slate-100">
         <button
           type="button"
-          onClick={() =>
-            activeUser.role === 'master'
-              ? handleSelectSection('whatsapp')
-              : handleSelectSection('caixa')
-          }
+          onClick={() => {
+            if (isSectionAllowedForUser(activeUser, 'whatsapp')) {
+              handleSelectSection('whatsapp');
+            } else if (visibleNavItems.length > 0) {
+              handleSelectSection(visibleNavItems[0].id);
+            }
+          }}
           className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F8F9FB] hover:bg-slate-100 transition-colors"
         >
           <div className="flex items-center gap-2 min-w-0">

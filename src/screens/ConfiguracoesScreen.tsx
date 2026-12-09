@@ -919,7 +919,7 @@ export const ConfiguracoesScreen: React.FC = () => {
                           </span>
                           <span className="text-slate-500">
                             {' '}
-                            · {inv.role === 'master' ? 'Master' : 'Usuário'} ·{' '}
+                            · {inv.role === 'master' ? 'Master' : 'Atendente normal'} ·{' '}
                             {inv.sectorName}
                           </span>
                         </div>

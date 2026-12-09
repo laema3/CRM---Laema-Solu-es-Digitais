@@ -1,17 +1,30 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  CheckSquare,
   Clock,
+  KeyRound,
   Pencil,
   Plus,
   Shield,
+  ShieldCheck,
+  Square,
   Trash2,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
-import { UserRole, Sector, TeamUser } from '../types/crm';
+import {
+  ALL_MENU_SECTIONS,
+  DEFAULT_ATENDENTE_SECTIONS,
+  DEFAULT_MASTER_SECTIONS,
+  Sector,
+  SectionId,
+  TeamUser,
+  UserRole,
+  isSectionAllowedForUser,
+} from '../types/crm';
 import { getInitials } from '../utils/crmHelpers';
 
 export const SetoresUsuariosScreen: React.FC = () => {
@@ -33,6 +46,9 @@ export const SetoresUsuariosScreen: React.FC = () => {
   const [uRole, setURole] = useState<UserRole>('usuario');
   const [uSectorId, setUSectorId] = useState(activeCompany.sectors[0]?.id || '');
   const [uPassword, setUPassword] = useState('');
+  const [uAllowedSections, setUAllowedSections] = useState<SectionId[]>(
+    DEFAULT_ATENDENTE_SECTIONS
+  );
 
   // Delete Confirmation State
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -102,6 +118,36 @@ export const SetoresUsuariosScreen: React.FC = () => {
   };
 
   // --- User Handlers ---
+  const handleToggleSection = (secId: SectionId) => {
+    setUAllowedSections((prev) =>
+      prev.includes(secId) ? prev.filter((id) => id !== secId) : [...prev, secId]
+    );
+  };
+
+  const handleSelectAllSections = () => {
+    setUAllowedSections(ALL_MENU_SECTIONS.map((s) => s.id));
+  };
+
+  const handleDeselectAllSections = () => {
+    setUAllowedSections([]);
+  };
+
+  const handleSetPresetAtendente = () => {
+    setUAllowedSections(DEFAULT_ATENDENTE_SECTIONS);
+  };
+
+  const handleRoleChange = (newRole: UserRole) => {
+    setURole(newRole);
+    if (newRole === 'master') {
+      setUAllowedSections(DEFAULT_MASTER_SECTIONS);
+    } else {
+      // If had all, suggest default attendant set
+      if (uAllowedSections.length === DEFAULT_MASTER_SECTIONS.length) {
+        setUAllowedSections(DEFAULT_ATENDENTE_SECTIONS);
+      }
+    }
+  };
+
   const handleOpenCreateUser = () => {
     setEditingUserId(null);
     setUName('');
@@ -109,6 +155,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
     setUPassword('');
     setURole('usuario');
     setUSectorId(activeCompany.sectors[0]?.id || '');
+    setUAllowedSections(DEFAULT_ATENDENTE_SECTIONS);
     setUserModalOpen(true);
   };
 
@@ -119,12 +166,27 @@ export const SetoresUsuariosScreen: React.FC = () => {
     setUPassword(user.password || '');
     setURole(user.role);
     setUSectorId(user.sectorIds[0] || activeCompany.sectors[0]?.id || '');
+    setUAllowedSections(
+      user.allowedSections && user.allowedSections.length > 0
+        ? user.allowedSections
+        : user.role === 'master'
+        ? DEFAULT_MASTER_SECTIONS
+        : DEFAULT_ATENDENTE_SECTIONS
+    );
     setUserModalOpen(true);
   };
 
   const handleSaveUser = (e: React.FormEvent) => {
     e.preventDefault();
     if (!uName.trim() || !uEmail.trim()) return;
+
+    if (uAllowedSections.length === 0) {
+      showToast(
+        'Selecione pelo menos uma opção de menu habilitada para este usuário.',
+        'warning'
+      );
+      return;
+    }
 
     if (editingUserId) {
       updateActiveCompany((comp) => ({
@@ -137,6 +199,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                 email: uEmail.trim(),
                 password: uPassword.trim() || u.password || '123456',
                 role: uRole,
+                allowedSections: uAllowedSections,
                 sectorIds:
                   uRole === 'master'
                     ? comp.sectors.map((s) => s.id)
@@ -149,8 +212,8 @@ export const SetoresUsuariosScreen: React.FC = () => {
             : u
         ),
       }));
-      logAudit(`Editou usuário: ${uName.trim()}`, activeCompany.name);
-      showToast('Usuário atualizado com sucesso.', 'success');
+      logAudit(`Editou usuário e permissões: ${uName.trim()}`, activeCompany.name);
+      showToast('Usuário e permissões atualizados com sucesso.', 'success');
     } else {
       updateActiveCompany((comp) => ({
         ...comp,
@@ -162,6 +225,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
             email: uEmail.trim(),
             password: uPassword.trim() || '123456',
             role: uRole,
+            allowedSections: uAllowedSections,
             sectorIds:
               uRole === 'master'
                 ? comp.sectors.map((s) => s.id)
@@ -175,7 +239,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
         ],
       }));
       logAudit(`Adicionou usuário: ${uName.trim()}`, activeCompany.name);
-      showToast('Usuário adicionado à equipe.', 'success');
+      showToast('Usuário adicionado à equipe com permissões configuradas.', 'success');
     }
     setUserModalOpen(false);
   };
@@ -345,6 +409,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                   <th className="py-3 px-4">Nome</th>
                   <th className="py-3 px-4">E-mail</th>
                   <th className="py-3 px-4">Perfil</th>
+                  <th className="py-3 px-4">Menus liberados</th>
                   <th className="py-3 px-4">Setores</th>
                   <th className="py-3 px-4 text-center">Status</th>
                   <th className="py-3 px-4 text-right">Ações</th>
@@ -355,6 +420,14 @@ export const SetoresUsuariosScreen: React.FC = () => {
                   const userSectors = activeCompany.sectors.filter((s) =>
                     u.sectorIds.includes(s.id)
                   );
+                  const allowed =
+                    u.allowedSections ||
+                    (u.role === 'master'
+                      ? DEFAULT_MASTER_SECTIONS
+                      : DEFAULT_ATENDENTE_SECTIONS);
+                  const total = ALL_MENU_SECTIONS.length;
+                  const isFull = allowed.length === total;
+
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4">
@@ -371,11 +444,38 @@ export const SetoresUsuariosScreen: React.FC = () => {
                       <td className="py-3 px-4 text-xs text-slate-600">{u.email}</td>
                       <td className="py-3 px-4 text-xs">
                         <span
-                          className={`font-semibold ${
-                            u.role === 'master' ? 'text-[#6D28D9]' : 'text-slate-700'
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold ${
+                            u.role === 'master'
+                              ? 'bg-purple-50 text-[#6D28D9] border border-purple-200'
+                              : 'bg-sky-50 text-sky-800 border border-sky-200'
                           }`}
                         >
-                          {u.role === 'master' ? 'Master' : 'Usuário'}
+                          {u.role === 'master' ? (
+                            <Shield className="w-3.5 h-3.5" />
+                          ) : (
+                            <UserCheck className="w-3.5 h-3.5" />
+                          )}
+                          {u.role === 'master' ? 'Master' : 'Atendente normal'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-xs">
+                        <span
+                          title={allowed
+                            .map(
+                              (id) =>
+                                ALL_MENU_SECTIONS.find((s) => s.id === id)?.label || id
+                            )
+                            .join(', ')}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-help ${
+                            isFull
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          {isFull
+                            ? `Acesso total (${allowed.length}/${total})`
+                            : `${allowed.length} de ${total} menus`}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600">
@@ -439,18 +539,18 @@ export const SetoresUsuariosScreen: React.FC = () => {
             </h3>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Visualiza todas as conversas da empresa, cria e edita setores, usuários e etiquetas, acessa relatórios gerenciais e cobranças, configura privacidade LGPD e conecta/desconecta o número do WhatsApp.
+            Administrador geral da empresa. Possui acesso total e pode criar novos usuários, gerenciar setores de atendimento e configurar individualmente os checkboxes de menus permitidos para cada colaborador.
           </p>
         </div>
         <div className="bg-white border border-slate-200/80 rounded-[12px] p-5">
           <div className="flex items-center gap-2 mb-2.5">
             <UserCheck className="w-4 h-4 text-sky-600" />
             <h3 className="font-display font-bold text-sm text-slate-900">
-              Perfil USUÁRIO
+              Perfil ATENDENTE NORMAL
             </h3>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Visualiza somente as conversas dos setores em que está vinculado, responde clientes, transfere atendimentos, agenda follow-ups e cadastra contatos. Sem acesso às configurações, cobranças, relatórios ou conexão WhatsApp.
+            Acesso operacional com restrição granular. Visualiza no menu lateral apenas as telas marcadas nos checkboxes de permissão pelo Master (como Caixa de entrada, Follow-ups, Contatos e Funil de vendas).
           </p>
         </div>
       </div>
@@ -544,11 +644,14 @@ export const SetoresUsuariosScreen: React.FC = () => {
       {/* Modal: Usuário (Adicionar / Editar) */}
       {userModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-[12px] border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-display font-bold text-base text-slate-900">
-                {editingUserId ? 'Editar usuário' : 'Adicionar usuário'}
-              </h3>
+          <div className="bg-white rounded-[16px] border border-slate-200 shadow-xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#6D28D9]" />
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  {editingUserId ? 'Editar usuário e permissões' : 'Adicionar usuário à equipe'}
+                </h3>
+              </div>
               <button
                 type="button"
                 onClick={() => setUserModalOpen(false)}
@@ -557,59 +660,66 @@ export const SetoresUsuariosScreen: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveUser} className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nome completo
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={uName}
-                  onChange={(e) => setUName(e.target.value)}
-                  placeholder="Ex.: Rafael Santos"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  E-mail
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={uEmail}
-                  onChange={(e) => setUEmail(e.target.value)}
-                  placeholder="rafael@empresa.com.br"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Senha de acesso
-                </label>
-                <input
-                  type="password"
-                  value={uPassword}
-                  onChange={(e) => setUPassword(e.target.value)}
-                  placeholder="•••••• (padrão: 123456)"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
+
+            <form onSubmit={handleSaveUser} className="p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Basic Info */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Perfil
+                    Nome completo <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={uName}
+                    onChange={(e) => setUName(e.target.value)}
+                    placeholder="Ex.: Rafael Santos"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#6D28D9]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    E-mail <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={uEmail}
+                    onChange={(e) => setUEmail(e.target.value)}
+                    placeholder="rafael@empresa.com.br"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#6D28D9]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Senha de acesso
+                  </label>
+                  <input
+                    type="password"
+                    value={uPassword}
+                    onChange={(e) => setUPassword(e.target.value)}
+                    placeholder="•••••• (padrão: 123456)"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#6D28D9]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Hierarquia / Perfil <span className="text-red-500">*</span>
                   </label>
                   <select
                     value={uRole}
-                    onChange={(e) => setURole(e.target.value as UserRole)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    onChange={(e) => handleRoleChange(e.target.value as UserRole)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white font-medium focus:outline-none focus:border-[#6D28D9]"
                   >
-                    <option value="usuario">Usuário</option>
-                    <option value="master">Master</option>
+                    <option value="usuario">Atendente normal</option>
+                    <option value="master">Master (Admin total)</option>
                   </select>
                 </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Setor principal
@@ -617,7 +727,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                   <select
                     value={uSectorId}
                     onChange={(e) => setUSectorId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#6D28D9]"
                   >
                     {activeCompany.sectors.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -627,20 +737,110 @@ export const SetoresUsuariosScreen: React.FC = () => {
                   </select>
                 </div>
               </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setUserModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium"
-                >
-                  {editingUserId ? 'Salvar alterações' : 'Adicionar'}
-                </button>
+
+              {/* Menu Permissions Section */}
+              <div className="pt-3 border-t border-slate-200/80 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-900">
+                      Permissões de acesso aos menus (Checkboxes)
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Marque as opções que estarão liberadas e visíveis no menu lateral deste usuário:
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-purple-50 text-[#6D28D9] border border-purple-200 self-start sm:self-auto tabular-nums">
+                    {uAllowedSections.length} de {ALL_MENU_SECTIONS.length} liberados
+                  </span>
+                </div>
+
+                {/* Presets and batch toggles */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-[11px] font-medium text-slate-400 mr-1">Atalhos rápidos:</span>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllSections}
+                    className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium transition-colors"
+                  >
+                    Marcar todos (12)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSetPresetAtendente}
+                    className="px-2.5 py-1 rounded-md border border-purple-200 bg-purple-50/70 hover:bg-purple-100 text-[#6D28D9] text-[11px] font-semibold transition-colors"
+                  >
+                    Padrão Atendente (6)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeselectAllSections}
+                    className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-700 text-[11px] font-medium transition-colors"
+                  >
+                    Desmarcar todos
+                  </button>
+                </div>
+
+                {/* 12 Checkbox cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2 bg-slate-50/80 rounded-xl border border-slate-200/80 max-h-72 overflow-y-auto">
+                  {ALL_MENU_SECTIONS.map((sec) => {
+                    const isChecked = uAllowedSections.includes(sec.id);
+                    return (
+                      <label
+                        key={sec.id}
+                        className={`flex items-start gap-2.5 p-2.5 rounded-lg border transition-all cursor-pointer select-none ${
+                          isChecked
+                            ? 'bg-white border-[#6D28D9]/50 shadow-2xs ring-1 ring-[#6D28D9]/20'
+                            : 'bg-white/50 border-slate-200 hover:border-slate-300 opacity-70 hover:opacity-100'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => handleToggleSection(sec.id)}
+                          className="mt-0.5 rounded border-slate-300 text-[#6D28D9] focus:ring-[#6D28D9]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: sec.dotColor }}
+                            />
+                            <span className="text-xs font-semibold text-slate-900 truncate">
+                              {sec.label}
+                            </span>
+                            <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded bg-slate-100 text-slate-500 ml-auto shrink-0">
+                              {sec.category}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 mt-0.5 leading-snug line-clamp-1">
+                            {sec.description}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <span className="text-[11px] text-slate-500">
+                  {uRole === 'master' ? 'Perfil Master configurado' : 'Perfil Atendente normal configurado'}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUserModalOpen(false)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium shadow-xs"
+                  >
+                    {editingUserId ? 'Salvar alterações' : 'Adicionar usuário'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

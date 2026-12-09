@@ -1,6 +1,8 @@
 import {
   CompanyNiche,
   CompanyWorkspace,
+  DEFAULT_ATENDENTE_SECTIONS,
+  DEFAULT_MASTER_SECTIONS,
   NotificationItem,
 } from '../types/crm';
 
@@ -114,6 +116,7 @@ export const INITIAL_COMPANY: CompanyWorkspace = {
         status: 'online',
         initials: 'JS',
         avatarBg: '#6D28D9',
+        allowedSections: DEFAULT_MASTER_SECTIONS,
       },
       {
         id: 'usr-carlos',
@@ -125,6 +128,7 @@ export const INITIAL_COMPANY: CompanyWorkspace = {
         status: 'online',
         initials: 'CL',
         avatarBg: '#0284C7',
+        allowedSections: DEFAULT_ATENDENTE_SECTIONS,
       },
       {
         id: 'usr-fernanda',
@@ -136,6 +140,7 @@ export const INITIAL_COMPANY: CompanyWorkspace = {
         status: 'ausente',
         initials: 'FD',
         avatarBg: '#059669',
+        allowedSections: DEFAULT_ATENDENTE_SECTIONS,
       },
     ],
     tags: [

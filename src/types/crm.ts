@@ -32,7 +32,141 @@ export interface TeamUser {
   status: 'online' | 'ausente';
   initials: string;
   avatarBg: string;
+  allowedSections?: SectionId[];
 }
+
+export interface MenuSectionDef {
+  id: SectionId;
+  label: string;
+  description: string;
+  dotColor: string;
+  category: 'operacional' | 'gestao' | 'sistema';
+}
+
+export const ALL_MENU_SECTIONS: MenuSectionDef[] = [
+  {
+    id: 'painel',
+    label: 'Painel',
+    description: 'Métricas gerais e visão do negócio',
+    dotColor: '#3B82F6',
+    category: 'operacional',
+  },
+  {
+    id: 'caixa',
+    label: 'Caixa de entrada',
+    description: 'Conversas, chat e mensagens em tempo real',
+    dotColor: '#16A34A',
+    category: 'operacional',
+  },
+  {
+    id: 'chatbot',
+    label: 'Atendimento automático',
+    description: 'Menus e respostas automáticas do chatbot',
+    dotColor: '#8B5CF6',
+    category: 'operacional',
+  },
+  {
+    id: 'followups',
+    label: 'Follow-ups',
+    description: 'Agendamentos e disparos automáticos',
+    dotColor: '#EA580C',
+    category: 'operacional',
+  },
+  {
+    id: 'funil',
+    label: 'Funil de vendas',
+    description: 'Pipeline de propostas e oportunidades',
+    dotColor: '#A855F7',
+    category: 'operacional',
+  },
+  {
+    id: 'contatos',
+    label: 'Contatos',
+    description: 'Lista e cadastro de clientes e leads',
+    dotColor: '#06B6D4',
+    category: 'operacional',
+  },
+  {
+    id: 'cobrancas',
+    label: 'Cobranças',
+    description: 'Boletos, cobranças e financeiro',
+    dotColor: '#EF4444',
+    category: 'gestao',
+  },
+  {
+    id: 'relatorios',
+    label: 'Relatórios',
+    description: 'Gráficos analíticos e auditoria',
+    dotColor: '#EC4899',
+    category: 'gestao',
+  },
+  {
+    id: 'setores',
+    label: 'Setores e usuários',
+    description: 'Gestão de equipe e permissões de acesso',
+    dotColor: '#EAB308',
+    category: 'gestao',
+  },
+  {
+    id: 'whatsapp',
+    label: 'Conexão WhatsApp',
+    description: 'QR Code e sincronização do WhatsApp',
+    dotColor: '#10B981',
+    category: 'sistema',
+  },
+  {
+    id: 'configuracoes',
+    label: 'Configurações',
+    description: 'Horários, templates e dados cadastrais',
+    dotColor: '#64748B',
+    category: 'sistema',
+  },
+  {
+    id: 'redes_sociais',
+    label: 'Painel Laema (admin)',
+    description: 'Administração global da plataforma',
+    dotColor: '#14B8A6',
+    category: 'sistema',
+  },
+];
+
+export const DEFAULT_MASTER_SECTIONS: SectionId[] = [
+  'painel',
+  'caixa',
+  'chatbot',
+  'followups',
+  'funil',
+  'contatos',
+  'cobrancas',
+  'relatorios',
+  'setores',
+  'whatsapp',
+  'configuracoes',
+  'redes_sociais',
+];
+
+export const DEFAULT_ATENDENTE_SECTIONS: SectionId[] = [
+  'painel',
+  'caixa',
+  'chatbot',
+  'followups',
+  'funil',
+  'contatos',
+];
+
+export const isSectionAllowedForUser = (
+  user?: TeamUser | null,
+  sectionId?: SectionId | null
+): boolean => {
+  if (!user || !sectionId) return false;
+  if (user.allowedSections && Array.isArray(user.allowedSections)) {
+    return user.allowedSections.includes(sectionId);
+  }
+  if (user.role === 'master') {
+    return true;
+  }
+  return DEFAULT_ATENDENTE_SECTIONS.includes(sectionId);
+};
 
 export interface Sector {
   id: string;

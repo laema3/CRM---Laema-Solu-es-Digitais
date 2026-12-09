@@ -104,7 +104,7 @@ export const LoginScreen: React.FC = () => {
                   <span className="text-slate-400 ml-1.5">({u.email})</span>
                 </div>
                 <span className="text-[10px] font-semibold text-[#6D28D9] bg-purple-100/60 px-2 py-0.5 rounded">
-                  {u.role === 'master' ? 'Master' : 'Usuário'} · Senha: 123456
+                  {u.role === 'master' ? 'Master' : 'Atendente normal'} · Senha: 123456
                 </span>
               </button>
             ))}
