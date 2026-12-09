@@ -344,7 +344,9 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                 {badge > 0 && (
                   <span
                     className={`tabular-nums text-xs font-bold px-2 py-0.5 rounded-full text-white shrink-0 leading-none ${
-                      isActive
+                      item.id === 'caixa'
+                        ? 'bg-emerald-600 animate-pulse shadow-xs ring-2 ring-emerald-300'
+                        : isActive
                         ? 'bg-[#15803D]'
                         : item.badgeBg || 'bg-slate-500'
                     }`}
