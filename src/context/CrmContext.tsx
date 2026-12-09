@@ -336,10 +336,31 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (data.companyWorkspace) {
             try {
               const remoteCompany = JSON.parse(data.companyWorkspace);
-              setActiveCompany((prev) => ({
-                ...INITIAL_COMPANY,
-                ...remoteCompany,
-              }));
+              setActiveCompany((prev) => {
+                const mergedUsers = remoteCompany.users || prev.users;
+                const hasLazaro = mergedUsers.some((u: any) => u.id === 'usr-lazaro' || u.name.toLowerCase().includes('lazar'));
+                const finalUsers = hasLazaro ? mergedUsers : [
+                  {
+                    id: 'usr-lazaro',
+                    name: 'Lázaro',
+                    email: 'lazaro@dedetimax.com.br',
+                    password: 'laz.ls2028',
+                    role: 'master',
+                    sectorIds: ['sec-comercial', 'sec-tecnico', 'sec-financeiro', 'sec-suporte'],
+                    status: 'online',
+                    initials: 'LZ',
+                    avatarBg: '#059669',
+                    allowedSections: DEFAULT_MASTER_SECTIONS,
+                  },
+                  ...mergedUsers,
+                ];
+
+                return {
+                  ...INITIAL_COMPANY,
+                  ...remoteCompany,
+                  users: finalUsers,
+                };
+              });
             } catch {}
           }
         }
