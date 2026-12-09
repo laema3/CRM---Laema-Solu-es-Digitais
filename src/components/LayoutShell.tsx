@@ -154,18 +154,10 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeSection]
   );
 
-  // Compute pending counters
+  // Compute pending counters across all company conversations so all attendants see incoming messages
   const visibleConversations = useMemo(() => {
-    if (activeUser.role === 'master' || activeUser.role === 'administrativo') {
-      return activeCompany.conversations;
-    }
-    return activeCompany.conversations.filter((c) => {
-      if (c.assigneeId && c.assigneeId === activeUser.id) return true;
-      if (activeUser.sectorIds.includes(c.sectorId)) return true;
-      if (!c.assigneeId) return true;
-      return false;
-    });
-  }, [activeCompany.conversations, activeUser]);
+    return activeCompany.conversations;
+  }, [activeCompany.conversations]);
 
   const unreadInboxCount = useMemo(
     () => visibleConversations.filter((c) => c.status !== 'finalizada' && c.unanswered).length,
@@ -208,8 +200,12 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const handleNotificationClick = (n: (typeof notifications)[0]) => {
     markNotificationRead(n.id);
-    if (n.targetId && n.targetSection === 'caixa') {
-      setSelectedConversationId(n.targetId);
+    if (n.targetSection === 'caixa') {
+      if (n.targetId && activeCompany.conversations.some((c) => c.id === n.targetId)) {
+        setSelectedConversationId(n.targetId);
+      } else if (activeCompany.conversations[0]?.id) {
+        setSelectedConversationId(activeCompany.conversations[0].id);
+      }
     }
     setActiveSection(n.targetSection);
     setNotifOpen(false);

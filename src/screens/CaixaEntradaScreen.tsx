@@ -287,6 +287,13 @@ export const CaixaEntradaScreen: React.FC = () => {
     const existing = activeCompany.contacts.find((c) => c.id === contactId);
     if (existing) return existing;
     const digits = (contactId || '').replace(/\D/g, '');
+    if (digits.length >= 8) {
+      const tail = digits.slice(-8);
+      const byPhone = activeCompany.contacts.find(
+        (c) => c.phone.replace(/\D/g, '').slice(-8) === tail
+      );
+      if (byPhone) return byPhone;
+    }
     const formattedPhone =
       digits.startsWith('55') && digits.length === 13
         ? `+55 ${digits.slice(2, 4)} ${digits.slice(4, 9)}-${digits.slice(9)}`
@@ -311,19 +318,10 @@ export const CaixaEntradaScreen: React.FC = () => {
     };
   };
 
-  // RBAC: Master and Administrativo see all; attendants see conversations assigned to them, in their sector, or unassigned in queue
+  // All attendants with Inbox access see all company conversations in TODAS; specific tabs (Minhas / Fila) filter by assignee/sector
   const permittedConversations = useMemo(() => {
-    if (activeUser.role === 'master' || activeUser.role === 'administrativo') {
-      return activeCompany.conversations;
-    }
-    return activeCompany.conversations.filter((c) => {
-      if (c.assigneeId && c.assigneeId === activeUser.id) return true;
-      if (selectedConversationId && c.id === selectedConversationId) return true;
-      if (activeUser.sectorIds.includes(c.sectorId)) return true;
-      if (!c.assigneeId) return true;
-      return false;
-    });
-  }, [activeCompany.conversations, activeUser, selectedConversationId]);
+    return activeCompany.conversations;
+  }, [activeCompany.conversations]);
 
   const filteredConversations = useMemo(() => {
     return permittedConversations.filter((conv) => {
@@ -338,8 +336,14 @@ export const CaixaEntradaScreen: React.FC = () => {
       if (filterTab === 'minhas') {
         if (conv.assigneeId !== activeUser.id) return false;
       } else if (filterTab === 'fila') {
-        // Fila: assignees unassigned or in queue
-        if (conv.assigneeId && conv.assigneeId !== activeUser.id) return false;
+        // Fila: unassigned or assigned to current attendant or in attendant's sector
+        if (
+          conv.assigneeId &&
+          conv.assigneeId !== activeUser.id &&
+          !activeUser.sectorIds.includes(conv.sectorId)
+        ) {
+          return false;
+        }
       } else if (filterTab === 'ia') {
         // I.A: conversations handled by automated agent or tagged AI
         const hasAiTag = contact.tags?.some((t) => t.toLowerCase().includes('ia') || t.toLowerCase().includes('bot'));

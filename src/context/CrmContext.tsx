@@ -379,17 +379,37 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     return '';
   };
 
-  // 3. Normalize conversations (fix sectorIds, assigneeIds, and reopen legacy test-closed ones)
+  // 3. Normalize contacts first so we can match conversations by phone number
   const needsContactZeroing =
     !rawComp.contactsResetEpoch || rawComp.contactsResetEpoch < 2;
   const needsConversationRepair =
     !rawComp.contactsResetEpoch || rawComp.contactsResetEpoch < 3;
 
+  const baseContacts: Contact[] = needsContactZeroing
+    ? []
+    : (Array.isArray(rawComp.contacts) ? [...rawComp.contacts] : []);
+
+  const mergeMessages = (
+    msgsA: Conversation['messages'] = [],
+    msgsB: Conversation['messages'] = []
+  ): Conversation['messages'] => {
+    const seen = new Set<string>();
+    const out: Conversation['messages'] = [];
+    for (const m of [...msgsA, ...msgsB]) {
+      if (!m || !m.id) continue;
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      out.push(m);
+    }
+    return out;
+  };
+
+  // 4. Normalize conversations (fix sectorIds, assigneeIds, reopen legacy test-closed ones, and merge duplicates by phone)
   const rawConversations = Array.isArray(rawComp.conversations)
     ? rawComp.conversations
     : [];
 
-  const normalizedConversations: Conversation[] = rawConversations.map((conv) => {
+  const mappedConversations: Conversation[] = rawConversations.map((conv) => {
     const hadLegacyAssignee = Boolean(
       conv.assigneeId && LEGACY_TEST_USER_IDS.has(conv.assigneeId)
     );
@@ -417,12 +437,8 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     };
   });
 
-  // 4. Normalize contacts and ensure EVERY conversation has its contact record present!
-  const baseContacts: Contact[] = needsContactZeroing
-    ? []
-    : (Array.isArray(rawComp.contacts) ? [...rawComp.contacts] : []);
-
-  for (const conv of normalizedConversations) {
+  // Ensure every conversation has a contact record in baseContacts
+  for (const conv of mappedConversations) {
     if (!conv.contactId) continue;
     if (!baseContacts.some((c) => c.id === conv.contactId)) {
       const formattedPhone = formatPhoneFromContactId(conv.contactId);
@@ -444,10 +460,56 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     }
   }
 
+  // Deduplicate conversations that refer to the same phone number so incoming messages never split across two threads
+  const convByPhoneOrId = new Map<string, Conversation>();
+  for (const conv of mappedConversations) {
+    if (!conv || !conv.id) continue;
+    const ct = baseContacts.find((c) => c.id === conv.contactId);
+    const pKey = ct ? phoneMatchKey(ct.phone) : phoneMatchKey(conv.contactId || '');
+    const dedupeKey = pKey ? `phone:${pKey}` : `id:${conv.id}`;
+
+    const existing = convByPhoneOrId.get(dedupeKey);
+    if (!existing) {
+      convByPhoneOrId.set(dedupeKey, conv);
+    } else {
+      const combinedMessages = mergeMessages(existing.messages, conv.messages);
+      const lastMsgObj = combinedMessages[combinedMessages.length - 1];
+      const preferNew =
+        (conv.transfersCount || 0) > (existing.transfersCount || 0) ||
+        (Boolean(conv.assigneeId) && !existing.assigneeId);
+      const primary = preferNew ? conv : existing;
+      const secondary = preferNew ? existing : conv;
+
+      convByPhoneOrId.set(dedupeKey, {
+        ...secondary,
+        ...primary,
+        assigneeId: primary.assigneeId || secondary.assigneeId || '',
+        sectorId: primary.assigneeId ? primary.sectorId : (secondary.sectorId || primary.sectorId),
+        transfersCount: Math.max(existing.transfersCount || 0, conv.transfersCount || 0),
+        unreadCount: Math.max(existing.unreadCount || 0, conv.unreadCount || 0),
+        unanswered: existing.unanswered || conv.unanswered,
+        lastMessage: lastMsgObj?.text || primary.lastMessage || secondary.lastMessage,
+        lastMessageTime: lastMsgObj?.timestamp || primary.lastMessageTime || secondary.lastMessageTime,
+        messages: combinedMessages,
+      });
+    }
+  }
+
+  const normalizedConversations = Array.from(convByPhoneOrId.values());
+
   const isLegacyName =
     !rawComp.name ||
     rawComp.name.includes('DedetiMax') ||
     rawComp.name.trim() === '';
+
+  const normalizedTransferAlert = rawComp.pendingTransferAlert
+    ? {
+        ...rawComp.pendingTransferAlert,
+        userId:
+          normalizeUserId(rawComp.pendingTransferAlert.userId) ||
+          rawComp.pendingTransferAlert.userId,
+      }
+    : undefined;
 
   return {
     ...INITIAL_COMPANY,
@@ -457,6 +519,7 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     users: normalizedUsers,
     contacts: baseContacts,
     conversations: normalizedConversations,
+    pendingTransferAlert: normalizedTransferAlert,
     contactsResetEpoch: Math.max(rawComp.contactsResetEpoch || 0, 3),
     businessHours: rawComp.businessHours || INITIAL_COMPANY.businessHours,
   };
@@ -565,23 +628,35 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // Merge remote workspace with local custom data so custom users and conversations are NEVER lost
+  // Merge remote workspace with local custom data so custom users, contacts, and incoming messages are NEVER lost
   const applyRemoteWorkspace = (remoteCompany: CompanyWorkspace, remoteTs: number) => {
     if (!remoteCompany || !remoteCompany.id) return;
-    if (remoteTs > 0 && remoteTs < lastRemoteUpdatedAtRef.current) return;
     if (remoteTs > 0) {
-      lastRemoteUpdatedAtRef.current = remoteTs;
+      lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current, remoteTs);
     }
 
     const needsRemoteSchemaUpgrade =
       !remoteCompany.contactsResetEpoch || remoteCompany.contactsResetEpoch < 3;
 
-    isApplyingRemoteRef.current = !needsRemoteSchemaUpgrade;
     setActiveCompany((prev) => {
       const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
       const localUsers = Array.isArray(prev.users) ? prev.users : [];
 
-      // Merge conversations so transfers or messages from remote always update local
+      // Merge contacts so contacts created locally from incoming WhatsApp messages are never lost
+      const remoteContacts = Array.isArray(remoteCompany.contacts) ? remoteCompany.contacts : [];
+      const localContacts = Array.isArray(prev.contacts) ? prev.contacts : [];
+      const contactMap = new Map<string, Contact>();
+      for (const c of remoteContacts) {
+        if (c && c.id) contactMap.set(c.id, c);
+      }
+      for (const lc of localContacts) {
+        if (!lc || !lc.id) continue;
+        if (!contactMap.has(lc.id)) {
+          contactMap.set(lc.id, lc);
+        }
+      }
+
+      // Merge conversations and union their messages so incoming WhatsApp messages on any PC are never overwritten
       const remoteConvs = Array.isArray(remoteCompany.conversations)
         ? remoteCompany.conversations
         : [];
@@ -596,25 +671,50 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!lc) {
           convMap.set(rc.id, rc);
         } else {
-          // Prefer whichever has more transfers or more messages, or remote if equal (since remote just updated!)
-          const remoteMsgLen = Array.isArray(rc.messages) ? rc.messages.length : 0;
-          const localMsgLen = Array.isArray(lc.messages) ? lc.messages.length : 0;
-          if (
-            (rc.transfersCount || 0) >= (lc.transfersCount || 0) ||
-            remoteMsgLen >= localMsgLen
-          ) {
-            convMap.set(rc.id, rc);
+          const seenMsgIds = new Set<string>();
+          const mergedMsgs: Conversation['messages'] = [];
+          for (const m of [...(lc.messages || []), ...(rc.messages || [])]) {
+            if (!m || !m.id || seenMsgIds.has(m.id)) continue;
+            seenMsgIds.add(m.id);
+            mergedMsgs.push(m);
           }
+          const lastMsgObj = mergedMsgs[mergedMsgs.length - 1];
+          const preferRemoteMeta =
+            (rc.transfersCount || 0) >= (lc.transfersCount || 0);
+          const baseConv = preferRemoteMeta ? rc : lc;
+          convMap.set(rc.id, {
+            ...lc,
+            ...baseConv,
+            messages: mergedMsgs,
+            lastMessage: lastMsgObj?.text || baseConv.lastMessage || lc.lastMessage,
+            lastMessageTime:
+              lastMsgObj?.timestamp || baseConv.lastMessageTime || lc.lastMessageTime,
+          });
         }
       }
 
-      return upgradeToLSGuaratoWorkspace({
+      const nextWorkspace = upgradeToLSGuaratoWorkspace({
         ...remoteCompany,
         users: [...remoteUsers, ...localUsers],
+        contacts: Array.from(contactMap.values()),
         conversations: Array.from(convMap.values()),
         businessHours:
           remoteCompany.businessHours || prev.businessHours || INITIAL_COMPANY.businessHours,
       });
+
+      // Avoid re-broadcasting if the merged state matches what came from remote
+      const remoteMsgTotal = remoteConvs.reduce(
+        (acc, c) => acc + (Array.isArray(c?.messages) ? c.messages.length : 0),
+        0
+      );
+      const nextMsgTotal = nextWorkspace.conversations.reduce(
+        (acc, c) => acc + (Array.isArray(c?.messages) ? c.messages.length : 0),
+        0
+      );
+      isApplyingRemoteRef.current =
+        !needsRemoteSchemaUpgrade && nextMsgTotal <= remoteMsgTotal;
+
+      return nextWorkspace;
     });
     setCloudSyncStatus('synced');
   };
@@ -834,12 +934,37 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           seenIncomingIdsRef.current.add(msg.id);
 
           const normalizedIncomingKey = phoneMatchKey(msg.phone);
+          const rawDigits = msg.phone.replace(/\D/g, '');
+          const deterministicKey = normalizedIncomingKey || rawDigits || msg.id;
           const lidDigits = msg.lidJid
             ? msg.lidJid.split('@')[0].replace(/\D/g, '')
             : '';
           const replyJid = msg.replyJid || msg.remoteJid;
           const timeStr = formatCurrentTime();
           const currentComp = activeCompanyRef.current;
+
+          const existingNotifContact = currentComp.contacts.find((c) => {
+            if (c.whatsappJid && c.whatsappJid === replyJid) return true;
+            const cDigits = c.phone.replace(/\D/g, '');
+            if (lidDigits && cDigits === lidDigits) return true;
+            return (
+              Boolean(normalizedIncomingKey) &&
+              phoneMatchKey(c.phone) === normalizedIncomingKey
+            );
+          });
+          const existingNotifConv = currentComp.conversations.find((c) => {
+            if (existingNotifContact && c.contactId === existingNotifContact.id) return true;
+            const ct = currentComp.contacts.find((x) => x.id === c.contactId);
+            if (ct && normalizedIncomingKey && phoneMatchKey(ct.phone) === normalizedIncomingKey) {
+              return true;
+            }
+            return (
+              Boolean(normalizedIncomingKey) &&
+              phoneMatchKey(c.contactId || '') === normalizedIncomingKey
+            );
+          });
+          const resolvedConvIdForNotif =
+            existingNotifConv?.id || `conv-wa-${deterministicKey}`;
 
           setActiveCompany((comp) => {
             const existingIdx = comp.contacts.findIndex((c) => {
@@ -876,7 +1001,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               nextContacts[existingIdx] = contact;
             } else {
               contact = {
-                id: `ct-wa-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                id: `ct-wa-${deterministicKey}`,
                 name: msg.pushName || msg.phone,
                 phone: msg.phone,
                 address: 'Contato via WhatsApp',
@@ -893,9 +1018,19 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
 
             const resolvedContact: Contact = contact;
-            const existingConv = comp.conversations.find(
-              (c) => c.contactId === resolvedContact.id
-            );
+            const existingConv = comp.conversations.find((c) => {
+              if (c.contactId === resolvedContact.id) return true;
+              if (c.id === `conv-wa-${deterministicKey}`) return true;
+              const ct = nextContacts.find((x) => x.id === c.contactId);
+              if (ct && normalizedIncomingKey && phoneMatchKey(ct.phone) === normalizedIncomingKey) {
+                return true;
+              }
+              return (
+                Boolean(normalizedIncomingKey) &&
+                phoneMatchKey(c.contactId || '') === normalizedIncomingKey
+              );
+            });
+
             const chatMsg = {
               id: `wa-in-${msg.id}`,
               sender: 'client' as const,
@@ -910,22 +1045,23 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
             let nextConversations = comp.conversations;
             if (existingConv) {
+              const alreadyHasMsg = existingConv.messages.some((m) => m.id === chatMsg.id);
               nextConversations = comp.conversations.map((c) =>
                 c.id === existingConv.id
                   ? {
                       ...c,
                       status: 'aberta' as const,
                       unanswered: true,
-                      unreadCount: c.unreadCount + 1,
+                      unreadCount: alreadyHasMsg ? c.unreadCount : c.unreadCount + 1,
                       lastMessage: msg.text,
                       lastMessageTime: timeStr,
-                      messages: [...c.messages, chatMsg],
+                      messages: alreadyHasMsg ? c.messages : [...c.messages, chatMsg],
                     }
                   : c
               );
             } else {
               const newConv: Conversation = {
-                id: `conv-wa-${Date.now()}`,
+                id: `conv-wa-${deterministicKey}`,
                 contactId: resolvedContact.id,
                 sectorId: comp.sectors[0]?.id || '',
                 assigneeId: '',
@@ -963,6 +1099,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               time: timeStr,
               read: false,
               targetSection: 'caixa' as const,
+              targetId: resolvedConvIdForNotif,
             },
             ...prev,
           ].slice(0, 20));
