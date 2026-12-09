@@ -275,13 +275,20 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
 
   for (const s of rawSectors) {
     if (!s || !s.id) continue;
-    const matchByName = baseSectors.find(
+    const matchIdx = baseSectors.findIndex(
       (b) => b.name.trim().toUpperCase() === (s.name || '').trim().toUpperCase()
     );
-    if (matchByName) {
+    if (matchIdx >= 0) {
+      const matchByName = baseSectors[matchIdx];
       if (s.id !== matchByName.id) {
         sectorIdRemap.set(s.id, matchByName.id);
       }
+      // Preserve user edits to description, workingHours, color, and name
+      baseSectors[matchIdx] = {
+        ...matchByName,
+        ...s,
+        id: matchByName.id,
+      };
     } else if (!baseSectors.some((b) => b.id === s.id)) {
       baseSectors.push(s);
     }
@@ -522,6 +529,10 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     pendingTransferAlert: normalizedTransferAlert,
     contactsResetEpoch: Math.max(rawComp.contactsResetEpoch || 0, 3),
     businessHours: rawComp.businessHours || INITIAL_COMPANY.businessHours,
+    chatbot: rawComp.chatbot || INITIAL_COMPANY.chatbot,
+    settings: rawComp.settings
+      ? { ...INITIAL_COMPANY.settings, ...rawComp.settings }
+      : INITIAL_COMPANY.settings,
   };
 }
 
@@ -609,11 +620,66 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [metaStatus, setMetaStatus] = useState<MetaStatusResponse | null>(null);
 
   const hasLoadedRemoteRef = useRef<boolean>(false);
+  const hasLoadedFirestoreConfigRef = useRef<boolean>(false);
+  const hasLoadedFirestoreWorkspaceRef = useRef<boolean>(false);
+  const hasRemoteConfigDocRef = useRef<boolean>(false);
+  const hasPendingLocalConfigEditRef = useRef<boolean>(false);
+  const hasPendingLocalWorkspaceEditRef = useRef<boolean>(false);
   const isApplyingRemoteRef = useRef<boolean>(false);
   const lastRemoteUpdatedAtRef = useRef<number>(0);
   const lastLocalMutationAtRef = useRef<number>(0);
   const lastAppliedServerTsRef = useRef<number>(0);
   const lastAppliedFirestoreTsRef = useRef<number>(0);
+  const lastAppliedConfigTsRef = useRef<number>(0);
+  const lastSavedConfigJsonRef = useRef<string>('');
+
+  // Lightweight durable company configuration (saved to companies/dedetimax_config so it NEVER hits 1MB limit or resets on deploy)
+  type CompanyConfigPayload = Pick<
+    CompanyWorkspace,
+    | 'name'
+    | 'cnpj'
+    | 'logoUrl'
+    | 'niche'
+    | 'businessHours'
+    | 'chatbot'
+    | 'settings'
+    | 'sectors'
+    | 'users'
+    | 'tags'
+    | 'quickReplies'
+    | 'templates'
+    | 'funnelColumns'
+    | 'followupRules'
+    | 'customMenuLabels'
+    | 'disabledSections'
+    | 'invites'
+  >;
+
+  const extractCompanyConfig = (comp: CompanyWorkspace): CompanyConfigPayload => {
+    const safeLogo =
+      comp.logoUrl && comp.logoUrl.startsWith('data:') && comp.logoUrl.length > 260000
+        ? undefined
+        : comp.logoUrl;
+    return {
+      name: comp.name,
+      cnpj: comp.cnpj,
+      logoUrl: safeLogo,
+      niche: comp.niche,
+      businessHours: comp.businessHours,
+      chatbot: comp.chatbot,
+      settings: comp.settings,
+      sectors: comp.sectors,
+      users: comp.users,
+      tags: comp.tags,
+      quickReplies: comp.quickReplies,
+      templates: comp.templates,
+      funnelColumns: comp.funnelColumns,
+      followupRules: comp.followupRules,
+      customMenuLabels: comp.customMenuLabels,
+      disabledSections: comp.disabledSections,
+      invites: comp.invites,
+    };
+  };
 
   // Strip large base64 data URLs before writing to Firestore (1MB document limit)
   const sanitizeWorkspaceForCloud = (comp: CompanyWorkspace): CompanyWorkspace => {
@@ -624,9 +690,10 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return {
       ...comp,
       logoUrl: safeLogo,
+      auditLogs: (comp.auditLogs || []).slice(0, 100),
       conversations: (comp.conversations || []).map((conv) => ({
         ...conv,
-        messages: (conv.messages || []).slice(-150).map((m) => {
+        messages: (conv.messages || []).slice(-120).map((m) => {
           if (m.mediaUrl && m.mediaUrl.startsWith('data:') && m.mediaUrl.length > 40000) {
             return { ...m, mediaUrl: undefined };
           }
@@ -636,17 +703,160 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
+  // Guarantee operational workspace JSON stays safely under Firestore's 1MB document limit (850KB budget)
+  const buildSafeCloudWorkspaceJson = (comp: CompanyWorkspace): {
+    sanitized: CompanyWorkspace;
+    json: string;
+  } => {
+    const MAX_BYTES = 850000;
+    const byteLen = (str: string) => new TextEncoder().encode(str).length;
+
+    let candidate = sanitizeWorkspaceForCloud(comp);
+    let json = JSON.stringify(candidate);
+    if (byteLen(json) <= MAX_BYTES) {
+      return { sanitized: candidate, json };
+    }
+
+    // Step 1: Omit logoUrl from operational doc (it is stored durably in companies/dedetimax_config) and trim messages to 60
+    candidate = {
+      ...candidate,
+      logoUrl: undefined,
+      auditLogs: (candidate.auditLogs || []).slice(0, 40),
+      conversations: (candidate.conversations || []).map((conv) => ({
+        ...conv,
+        messages: (conv.messages || []).slice(-60),
+      })),
+    };
+    json = JSON.stringify(candidate);
+    if (byteLen(json) <= MAX_BYTES) {
+      return { sanitized: candidate, json };
+    }
+
+    // Step 2: Trim messages to 30 and prioritize contacts linked to active records
+    const linkedContactIds = new Set<string>([
+      ...(candidate.conversations || []).map((c) => c.contactId),
+      ...(candidate.deals || []).map((d) => d.contactId),
+      ...(candidate.followups || []).map((f) => f.contactId),
+      ...(candidate.invoices || []).map((i) => i.contactId),
+    ]);
+    const linkedContacts = (candidate.contacts || []).filter((c) =>
+      linkedContactIds.has(c.id)
+    );
+    const otherContacts = (candidate.contacts || []).filter(
+      (c) => !linkedContactIds.has(c.id)
+    );
+
+    candidate = {
+      ...candidate,
+      conversations: (candidate.conversations || []).map((conv) => ({
+        ...conv,
+        messages: (conv.messages || []).slice(-30),
+      })),
+      contacts: [...linkedContacts, ...otherContacts.slice(-300)],
+    };
+    json = JSON.stringify(candidate);
+    if (byteLen(json) <= MAX_BYTES) {
+      return { sanitized: candidate, json };
+    }
+
+    // Step 3: Keep only linked contacts if still above 850KB
+    candidate = {
+      ...candidate,
+      contacts: linkedContacts,
+    };
+    json = JSON.stringify(candidate);
+    return { sanitized: candidate, json };
+  };
+
+  // Apply authoritative config document from Firestore (companies/dedetimax_config)
+  const applyRemoteConfig = (
+    remoteConfig: Partial<CompanyConfigPayload>,
+    remoteTs: number,
+    isInitialLoad: boolean
+  ) => {
+    if (!remoteConfig || typeof remoteConfig !== 'object') return;
+
+    const msSinceLocalEdit = Date.now() - lastLocalMutationAtRef.current;
+    if (
+      !isInitialLoad &&
+      msSinceLocalEdit < 4000 &&
+      (remoteTs === 0 || remoteTs <= lastLocalMutationAtRef.current)
+    ) {
+      return;
+    }
+
+    if (!isInitialLoad && remoteTs > 0 && remoteTs <= lastAppliedConfigTsRef.current) {
+      return;
+    }
+
+    if (remoteTs > 0) {
+      lastAppliedConfigTsRef.current = remoteTs;
+      lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current, remoteTs);
+    }
+
+    setActiveCompany((prev) => {
+      const merged = upgradeToLSGuaratoWorkspace({
+        ...prev,
+        ...remoteConfig,
+        name: remoteConfig.name ?? prev.name,
+        cnpj: remoteConfig.cnpj !== undefined ? remoteConfig.cnpj : prev.cnpj,
+        logoUrl: remoteConfig.logoUrl !== undefined ? remoteConfig.logoUrl : prev.logoUrl,
+        niche: remoteConfig.niche ?? prev.niche,
+        businessHours: remoteConfig.businessHours ?? prev.businessHours,
+        chatbot: remoteConfig.chatbot ?? prev.chatbot,
+        settings: remoteConfig.settings
+          ? { ...prev.settings, ...remoteConfig.settings }
+          : prev.settings,
+        sectors: Array.isArray(remoteConfig.sectors) && remoteConfig.sectors.length > 0
+          ? remoteConfig.sectors
+          : prev.sectors,
+        users: Array.isArray(remoteConfig.users) && remoteConfig.users.length > 0
+          ? remoteConfig.users
+          : prev.users,
+        tags: Array.isArray(remoteConfig.tags) ? remoteConfig.tags : prev.tags,
+        quickReplies: Array.isArray(remoteConfig.quickReplies)
+          ? remoteConfig.quickReplies
+          : prev.quickReplies,
+        templates: Array.isArray(remoteConfig.templates)
+          ? remoteConfig.templates
+          : prev.templates,
+        funnelColumns: Array.isArray(remoteConfig.funnelColumns) && remoteConfig.funnelColumns.length > 0
+          ? remoteConfig.funnelColumns
+          : prev.funnelColumns,
+        followupRules: Array.isArray(remoteConfig.followupRules)
+          ? remoteConfig.followupRules
+          : prev.followupRules,
+        customMenuLabels:
+          remoteConfig.customMenuLabels !== undefined
+            ? remoteConfig.customMenuLabels
+            : prev.customMenuLabels,
+        disabledSections:
+          remoteConfig.disabledSections !== undefined
+            ? remoteConfig.disabledSections
+            : prev.disabledSections,
+        invites: Array.isArray(remoteConfig.invites) ? remoteConfig.invites : prev.invites,
+      });
+
+      lastSavedConfigJsonRef.current = JSON.stringify(extractCompanyConfig(merged));
+      isApplyingRemoteRef.current = true;
+      return merged;
+    });
+    setCloudSyncStatus('synced');
+  };
+
   // Merge remote workspace with local custom data so custom users, contacts, and incoming messages are NEVER lost
   const applyRemoteWorkspace = (
     remoteCompany: CompanyWorkspace,
     remoteTs: number,
-    source: 'server' | 'firestore' = 'firestore'
+    source: 'server' | 'firestore' = 'firestore',
+    isInitialLoad = false
   ) => {
     if (!remoteCompany || !remoteCompany.id) return;
 
     // Protect fresh local edits (e.g. saving CNPJ, logo, menu config) from being overwritten by an older poll/snapshot
     const msSinceLocalEdit = Date.now() - lastLocalMutationAtRef.current;
     if (
+      !isInitialLoad &&
       hasLoadedRemoteRef.current &&
       msSinceLocalEdit < 4000 &&
       (remoteTs === 0 || remoteTs <= lastLocalMutationAtRef.current)
@@ -659,6 +869,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (
       source === 'firestore' &&
+      !isInitialLoad &&
       remoteTs > 0 &&
       remoteTs <= lastAppliedFirestoreTsRef.current
     ) {
@@ -675,8 +886,9 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current, remoteTs);
     }
 
-    const needsRemoteSchemaUpgrade =
-      !remoteCompany.contactsResetEpoch || remoteCompany.contactsResetEpoch < 3;
+    // NEVER allow ephemeral server disk (/api/workspace) or an older workspace doc to overwrite authoritative Firestore config!
+    const preserveAuthoritativeConfig =
+      source === 'server' || hasRemoteConfigDocRef.current;
 
     setActiveCompany((prev) => {
       const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
@@ -733,133 +945,255 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
+      const configOverlay: Partial<CompanyWorkspace> = preserveAuthoritativeConfig
+        ? extractCompanyConfig(prev)
+        : {};
+
       const nextWorkspace = upgradeToLSGuaratoWorkspace({
         ...remoteCompany,
-        users: [...remoteUsers, ...localUsers],
+        ...configOverlay,
+        users: preserveAuthoritativeConfig
+          ? prev.users
+          : [...remoteUsers, ...localUsers],
         contacts: Array.from(contactMap.values()),
         conversations: Array.from(convMap.values()),
-        businessHours:
-          remoteCompany.businessHours || prev.businessHours || INITIAL_COMPANY.businessHours,
+        businessHours: preserveAuthoritativeConfig
+          ? prev.businessHours
+          : remoteCompany.businessHours || prev.businessHours || INITIAL_COMPANY.businessHours,
       });
 
-      // Avoid re-broadcasting if the merged state matches what came from remote
-      const remoteMsgTotal = remoteConvs.reduce(
-        (acc, c) => acc + (Array.isArray(c?.messages) ? c.messages.length : 0),
-        0
-      );
-      const nextMsgTotal = nextWorkspace.conversations.reduce(
-        (acc, c) => acc + (Array.isArray(c?.messages) ? c.messages.length : 0),
-        0
-      );
-      isApplyingRemoteRef.current =
-        !needsRemoteSchemaUpgrade && nextMsgTotal <= remoteMsgTotal;
-
+      if (!preserveAuthoritativeConfig) {
+        lastSavedConfigJsonRef.current = JSON.stringify(extractCompanyConfig(nextWorkspace));
+      }
+      isApplyingRemoteRef.current = true;
       return nextWorkspace;
     });
     setCloudSyncStatus('synced');
   };
 
-  // Real-time multi-computer sync via Firestore (companies/dedetimax) + Server API fallback
+  // Real-time multi-computer sync via Firestore:
+  // 1) companies/dedetimax_config -> authoritative durable settings, automatic messages, CNPJ, logo, menu, users, sectors, funnel
+  // 2) companies/dedetimax -> operational workspace (contacts, conversations, deals, follow-ups, invoices)
   useEffect(() => {
+    const configRef = doc(db, 'companies', 'dedetimax_config');
     const compRef = doc(db, 'companies', 'dedetimax');
 
-    const fetchWorkspaceFromServer = () => {
+    const unsubConfig = onSnapshot(
+      configRef,
+      (snap) => {
+        const wasLoaded = hasLoadedFirestoreConfigRef.current;
+        hasLoadedFirestoreConfigRef.current = true;
+        if (snap.exists()) {
+          const data = snap.data() as {
+            companyConfig?: string;
+            clientUpdatedAt?: number;
+          };
+          if (data.companyConfig) {
+            try {
+              const parsedConfig = JSON.parse(
+                data.companyConfig
+              ) as Partial<CompanyConfigPayload>;
+              const remoteTs =
+                typeof data.clientUpdatedAt === 'number'
+                  ? data.clientUpdatedAt
+                  : Date.now();
+              hasRemoteConfigDocRef.current = true;
+              applyRemoteConfig(parsedConfig, remoteTs, !wasLoaded);
+            } catch (parseErr) {
+              console.warn('[Laema Cloud Sync] Invalid config JSON:', parseErr);
+            }
+          }
+        }
+        if (hasLoadedFirestoreWorkspaceRef.current) {
+          hasLoadedRemoteRef.current = true;
+        }
+      },
+      (err) => {
+        console.warn('[Laema Cloud Sync] Firestore config listener warning:', err);
+        hasLoadedFirestoreConfigRef.current = true;
+        if (hasLoadedFirestoreWorkspaceRef.current) {
+          hasLoadedRemoteRef.current = true;
+        }
+      }
+    );
+
+    const unsubWorkspace = onSnapshot(
+      compRef,
+      (snap) => {
+        const wasLoaded = hasLoadedFirestoreWorkspaceRef.current;
+        hasLoadedFirestoreWorkspaceRef.current = true;
+        if (snap.exists()) {
+          const data = snap.data() as {
+            companyWorkspace?: string;
+            clientUpdatedAt?: number;
+          };
+          if (data.companyWorkspace) {
+            try {
+              const remoteCompany = JSON.parse(data.companyWorkspace) as CompanyWorkspace;
+              const remoteTs =
+                typeof data.clientUpdatedAt === 'number'
+                  ? data.clientUpdatedAt
+                  : Date.now();
+              applyRemoteWorkspace(remoteCompany, remoteTs, 'firestore', !wasLoaded);
+
+              // Auto-migrate existing production config from companies/dedetimax -> companies/dedetimax_config once
+              if (
+                hasLoadedFirestoreConfigRef.current &&
+                !hasRemoteConfigDocRef.current
+              ) {
+                const migratedConfig = extractCompanyConfig(
+                  upgradeToLSGuaratoWorkspace(remoteCompany)
+                );
+                const migratedJson = JSON.stringify(migratedConfig);
+                lastSavedConfigJsonRef.current = migratedJson;
+                hasRemoteConfigDocRef.current = true;
+                setDoc(
+                  configRef,
+                  {
+                    companyConfig: migratedJson,
+                    clientUpdatedAt: remoteTs || Date.now(),
+                    updatedAt: serverTimestamp(),
+                  },
+                  { merge: true }
+                ).catch((migErr) => {
+                  console.warn('[Laema Cloud Sync] Config migration warning:', migErr);
+                });
+              }
+            } catch (parseErr) {
+              console.warn('[Laema Cloud Sync] Invalid workspace JSON:', parseErr);
+            }
+          }
+        }
+        if (hasLoadedFirestoreConfigRef.current) {
+          hasLoadedRemoteRef.current = true;
+        }
+      },
+      (err) => {
+        console.warn('[Laema Cloud Sync] Firestore workspace listener warning:', err);
+        hasLoadedFirestoreWorkspaceRef.current = true;
+        if (hasLoadedFirestoreConfigRef.current) {
+          hasLoadedRemoteRef.current = true;
+        }
+      }
+    );
+
+    // Secondary operational cache poll (NEVER overwrites Firestore settings or config!)
+    const fetchOperationalCacheFromServer = () => {
+      if (
+        !hasLoadedFirestoreConfigRef.current ||
+        !hasLoadedFirestoreWorkspaceRef.current
+      ) {
+        return;
+      }
       fetch('/api/workspace', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((res) => {
-          if (res && res.workspace && res.workspace.id) {
-            applyRemoteWorkspace(res.workspace, Number(res.updatedAt) || 0, 'server');
-            hasLoadedRemoteRef.current = true;
+          const remoteTs = Number(res?.updatedAt) || 0;
+          if (
+            res &&
+            res.workspace &&
+            res.workspace.id &&
+            remoteTs > lastAppliedFirestoreTsRef.current
+          ) {
+            applyRemoteWorkspace(res.workspace, remoteTs, 'server', false);
           }
         })
         .catch(() => {});
     };
 
-    // 1. Check server-side /api/workspace immediately and poll every 3s across all computers
-    fetchWorkspaceFromServer();
-    const pollTimer = window.setInterval(fetchWorkspaceFromServer, 3000);
-
-    // 2. Real-time Firestore listener across all 7 computers (works across all deploys and instances)
-    const unsub = onSnapshot(
-      compRef,
-      (snap) => {
-        if (snap.exists()) {
-          const data = snap.data() as any;
-          if (data.companyWorkspace) {
-            try {
-              const remoteCompany = JSON.parse(data.companyWorkspace);
-              const remoteTs = typeof data.clientUpdatedAt === 'number' ? data.clientUpdatedAt : Date.now();
-              applyRemoteWorkspace(remoteCompany, remoteTs, 'firestore');
-            } catch {}
-          }
-          hasLoadedRemoteRef.current = true;
-        } else {
-          // Document doesn't exist yet in Firestore — seed it with current local state
-          hasLoadedRemoteRef.current = true;
-          const sanitized = sanitizeWorkspaceForCloud(activeCompanyRef.current);
-          const nowTs = Date.now();
-          lastRemoteUpdatedAtRef.current = nowTs;
-          lastAppliedFirestoreTsRef.current = nowTs;
-          setDoc(
-            compRef,
-            {
-              companyWorkspace: JSON.stringify(sanitized),
-              clientUpdatedAt: nowTs,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          ).catch(() => {});
-        }
-      },
-      (err) => {
-        console.warn('[Laema Cloud Sync] Firestore listener warning:', err);
-        hasLoadedRemoteRef.current = true;
-      }
-    );
+    const pollTimer = window.setInterval(fetchOperationalCacheFromServer, 4000);
 
     return () => {
       window.clearInterval(pollTimer);
-      unsub();
+      unsubConfig();
+      unsubWorkspace();
     };
   }, []);
 
-  // Push local state changes to Firestore + Server ONLY after initial remote load completes
+  // Push local state changes to Firestore ONLY after Firestore initial load AND ONLY for genuine local mutations
   useEffect(() => {
-    if (!hasLoadedRemoteRef.current) return;
+    if (
+      !hasLoadedFirestoreConfigRef.current ||
+      !hasLoadedFirestoreWorkspaceRef.current
+    ) {
+      return;
+    }
     if (isApplyingRemoteRef.current) {
       isApplyingRemoteRef.current = false;
       return;
     }
+    if (
+      !hasPendingLocalConfigEditRef.current &&
+      !hasPendingLocalWorkspaceEditRef.current
+    ) {
+      return;
+    }
+
+    const shouldPushConfig = hasPendingLocalConfigEditRef.current;
+    const shouldPushWorkspace =
+      hasPendingLocalWorkspaceEditRef.current || shouldPushConfig;
 
     const timer = setTimeout(() => {
-      const sanitized = sanitizeWorkspaceForCloud(activeCompany);
       const nowTs = Date.now();
       lastRemoteUpdatedAtRef.current = nowTs;
       lastAppliedServerTsRef.current = nowTs;
       lastAppliedFirestoreTsRef.current = nowTs;
 
-      // Save to Firestore (shared across all computers & deploys)
-      const compRef = doc(db, 'companies', 'dedetimax');
-      setDoc(
-        compRef,
-        {
-          companyWorkspace: JSON.stringify(sanitized),
-          clientUpdatedAt: nowTs,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      )
-        .then(() => setCloudSyncStatus('synced'))
-        .catch((err) => {
-          console.warn('[Laema Cloud Sync] Failed to write to Firestore:', err);
-        });
+      // 1. Save lightweight durable settings/messages/CNPJ/logo to companies/dedetimax_config
+      if (shouldPushConfig) {
+        hasPendingLocalConfigEditRef.current = false;
+        const nextConfigJson = JSON.stringify(extractCompanyConfig(activeCompany));
+        if (nextConfigJson !== lastSavedConfigJsonRef.current) {
+          lastSavedConfigJsonRef.current = nextConfigJson;
+          lastAppliedConfigTsRef.current = nowTs;
+          hasRemoteConfigDocRef.current = true;
+          const configRef = doc(db, 'companies', 'dedetimax_config');
+          setDoc(
+            configRef,
+            {
+              companyConfig: nextConfigJson,
+              clientUpdatedAt: nowTs,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          )
+            .then(() => setCloudSyncStatus('synced'))
+            .catch((err) => {
+              console.error('[Laema Cloud Sync] Failed to write config to Firestore:', err);
+              showToast(
+                'Atenção: falha ao gravar configurações na nuvem. Clique em Sincronizar.',
+                'warning'
+              );
+            });
+        }
+      }
 
-      // Also save to Express server disk
-      fetch('/api/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspace: sanitized, updatedAt: nowTs }),
-      }).catch(() => {});
+      // 2. Save operational workspace (strictly capped under 850KB) to companies/dedetimax
+      if (shouldPushWorkspace) {
+        hasPendingLocalWorkspaceEditRef.current = false;
+        const { sanitized, json } = buildSafeCloudWorkspaceJson(activeCompany);
+        const compRef = doc(db, 'companies', 'dedetimax');
+        setDoc(
+          compRef,
+          {
+            companyWorkspace: json,
+            clientUpdatedAt: nowTs,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        )
+          .then(() => setCloudSyncStatus('synced'))
+          .catch((err) => {
+            console.warn('[Laema Cloud Sync] Failed to write workspace to Firestore:', err);
+          });
+
+        // Also update local container cache
+        fetch('/api/workspace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workspace: sanitized, updatedAt: nowTs }),
+        }).catch(() => {});
+      }
     }, 250);
 
     return () => clearTimeout(timer);
@@ -949,6 +1283,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           lastAutoSyncedContactsCountRef.current = serverContactsCount;
           const fetched = await getWhatsAppContacts('', 600);
           if (active && fetched.contacts.length > 0) {
+            hasPendingLocalWorkspaceEditRef.current = true;
+            isApplyingRemoteRef.current = false;
             setActiveCompany((comp) => {
               const merged = mergeWhatsAppContactsIntoList(
                 comp.contacts,
@@ -1009,6 +1345,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const resolvedConvIdForNotif =
             existingNotifConv?.id || `conv-wa-${deterministicKey}`;
 
+          hasPendingLocalWorkspaceEditRef.current = true;
+          isApplyingRemoteRef.current = false;
           setActiveCompany((comp) => {
             const existingIdx = comp.contacts.findIndex((c) => {
               if (c.whatsappJid && c.whatsappJid === replyJid) return true;
@@ -1256,6 +1594,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               read: true,
             };
 
+            hasPendingLocalWorkspaceEditRef.current = true;
+            isApplyingRemoteRef.current = false;
             setActiveCompany((comp) => ({
               ...comp,
               conversations: comp.conversations.map((c) => {
@@ -1350,6 +1690,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               minute: '2-digit',
             });
 
+            hasPendingLocalWorkspaceEditRef.current = true;
+            isApplyingRemoteRef.current = false;
             setActiveCompany((comp) => {
               const targetContact = comp.contacts.find((c) => c.id === localFu.contactId);
               const updatedContacts =
@@ -1458,6 +1800,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               localFu.autoSendError !== job.lastError)
           ) {
             seenFollowUpEventsRef.current.add(eventKey);
+            hasPendingLocalWorkspaceEditRef.current = true;
+            isApplyingRemoteRef.current = false;
             setActiveCompany((comp) => ({
               ...comp,
               followups: comp.followups.map((f) =>
@@ -1519,6 +1863,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const timeStr = formatCurrentTime();
           const currentComp = activeCompanyRef.current;
 
+          hasPendingLocalWorkspaceEditRef.current = true;
+          isApplyingRemoteRef.current = false;
           setActiveCompany((comp) => {
             const existingIdx = comp.contacts.findIndex(
               (c) =>
@@ -1673,6 +2019,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 timestamp: timeStr,
                 read: true,
               };
+              hasPendingLocalWorkspaceEditRef.current = true;
+              isApplyingRemoteRef.current = false;
               setActiveCompany((comp) => ({
                 ...comp,
                 conversations: comp.conversations.map((c) => {
@@ -1794,6 +2142,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updater: (company: CompanyWorkspace) => CompanyWorkspace
   ) => {
     lastLocalMutationAtRef.current = Date.now();
+    hasPendingLocalConfigEditRef.current = true;
+    hasPendingLocalWorkspaceEditRef.current = true;
     isApplyingRemoteRef.current = false;
     setActiveCompany((prev) => updater(prev));
   };
@@ -1888,23 +2238,44 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const syncActiveCompanyToCloud = async () => {
     setCloudSyncStatus('syncing');
     try {
-      const sanitized = sanitizeWorkspaceForCloud(activeCompany);
       const nowTs = Date.now();
-      lastRemoteUpdatedAtRef.current = nowTs;
+      const nextConfigJson = JSON.stringify(extractCompanyConfig(activeCompany));
+      const { sanitized, json: workspaceJson } = buildSafeCloudWorkspaceJson(activeCompany);
 
-      // 1. Save to shared Firestore doc (accessible by all 7 computers without Google login)
-      const sharedCompRef = doc(db, 'companies', 'dedetimax');
+      lastRemoteUpdatedAtRef.current = nowTs;
+      lastAppliedConfigTsRef.current = nowTs;
+      lastAppliedFirestoreTsRef.current = nowTs;
+      lastAppliedServerTsRef.current = nowTs;
+      lastSavedConfigJsonRef.current = nextConfigJson;
+      hasRemoteConfigDocRef.current = true;
+      hasPendingLocalConfigEditRef.current = false;
+      hasPendingLocalWorkspaceEditRef.current = false;
+
+      // 1. Save durable company config & automatic messages to companies/dedetimax_config
+      const sharedConfigRef = doc(db, 'companies', 'dedetimax_config');
       await setDoc(
-        sharedCompRef,
+        sharedConfigRef,
         {
-          companyWorkspace: JSON.stringify(sanitized),
+          companyConfig: nextConfigJson,
           clientUpdatedAt: nowTs,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
 
-      // 2. Also save to server-side disk API
+      // 2. Save operational workspace to companies/dedetimax
+      const sharedCompRef = doc(db, 'companies', 'dedetimax');
+      await setDoc(
+        sharedCompRef,
+        {
+          companyWorkspace: workspaceJson,
+          clientUpdatedAt: nowTs,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      // 3. Also save to server-side disk API
       await fetch('/api/workspace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1912,7 +2283,10 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }).catch(() => {});
 
       setCloudSyncStatus('synced');
-      showToast('Usuários e dados sincronizados com todos os computadores!', 'success');
+      showToast(
+        'Configurações, mensagens automáticas e dados salvos na nuvem com sucesso!',
+        'success'
+      );
     } catch (error) {
       setCloudSyncStatus('local');
       console.error('Erro ao sincronizar na nuvem:', error);
@@ -1955,6 +2329,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastAutoSyncedContactsCountRef.current = response.total;
 
       let addedCount = 0;
+      hasPendingLocalWorkspaceEditRef.current = true;
+      isApplyingRemoteRef.current = false;
       setActiveCompany((comp) => {
         const merged = mergeWhatsAppContactsIntoList(
           comp.contacts,
@@ -1989,6 +2365,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setWaContactsCount(response.total);
       lastAutoSyncedContactsCountRef.current = response.total;
 
+      hasPendingLocalWorkspaceEditRef.current = true;
+      isApplyingRemoteRef.current = false;
       setActiveCompany((comp) => {
         const activeConvContactIds = new Set(
           comp.conversations.map((cv) => cv.contactId)
@@ -2014,6 +2392,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error: response.ok ? undefined : response.error,
       };
     } catch {
+      hasPendingLocalWorkspaceEditRef.current = true;
+      isApplyingRemoteRef.current = false;
       setActiveCompany((comp) => {
         const activeConvContactIds = new Set(
           comp.conversations.map((cv) => cv.contactId)
@@ -2219,6 +2599,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resetAllDataToClean = () => {
+    hasPendingLocalWorkspaceEditRef.current = true;
+    isApplyingRemoteRef.current = false;
     setActiveCompany((comp) => ({
       ...comp,
       contacts: [],

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Bot,
   Clock,
@@ -34,9 +34,18 @@ export const ChatbotScreen: React.FC = () => {
     logAudit,
   } = useCrm();
   const [draft, setDraft] = useState<ChatbotConfig>(activeCompany.chatbot);
+  const lastSyncedChatbotRef = useRef<string>(JSON.stringify(activeCompany.chatbot));
   const [simMode, setSimMode] = useState<'dentro' | 'fora'>('dentro');
   const [simInput, setSimInput] = useState('');
   const [isBotTyping, setIsBotTyping] = useState<boolean>(true);
+
+  useEffect(() => {
+    const incomingJson = JSON.stringify(activeCompany.chatbot);
+    if (incomingJson !== lastSyncedChatbotRef.current) {
+      lastSyncedChatbotRef.current = incomingJson;
+      setDraft(activeCompany.chatbot);
+    }
+  }, [activeCompany.chatbot]);
 
   const hoursStatus = evaluateBusinessHours(activeCompany.businessHours);
 
@@ -76,12 +85,13 @@ export const ChatbotScreen: React.FC = () => {
   }, []);
 
   const handleSave = () => {
+    lastSyncedChatbotRef.current = JSON.stringify(draft);
     updateActiveCompany((comp) => ({
       ...comp,
       chatbot: draft,
     }));
     logAudit('Atualizou fluxo de atendimento automático (chatbot)', activeCompany.name);
-    showToast('Fluxo de atendimento automático salvo com sucesso!', 'success');
+    showToast('Fluxo de atendimento automático salvo na nuvem com sucesso!', 'success');
   };
 
   const handleResetTest = (modeOverride?: 'dentro' | 'fora') => {

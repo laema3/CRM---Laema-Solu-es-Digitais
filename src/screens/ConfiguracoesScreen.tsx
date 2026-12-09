@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Building2,
@@ -87,8 +87,17 @@ export const ConfiguracoesScreen: React.FC = () => {
   const [hoursDraft, setHoursDraft] = useState<BusinessHoursConfig>(
     activeCompany.businessHours
   );
+  const lastSyncedHoursRef = useRef<string>(JSON.stringify(activeCompany.businessHours));
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
+
+  useEffect(() => {
+    const incomingJson = JSON.stringify(activeCompany.businessHours);
+    if (incomingJson !== lastSyncedHoursRef.current) {
+      lastSyncedHoursRef.current = incomingJson;
+      setHoursDraft(activeCompany.businessHours);
+    }
+  }, [activeCompany.businessHours]);
 
   // Invite form
   const [inviteEmail, setInviteEmail] = useState('');
@@ -179,12 +188,13 @@ export const ConfiguracoesScreen: React.FC = () => {
   const liveHoursStatus = evaluateBusinessHours(hoursDraft);
 
   const handleSaveBusinessHours = () => {
+    lastSyncedHoursRef.current = JSON.stringify(hoursDraft);
     updateActiveCompany((comp) => ({
       ...comp,
       businessHours: hoursDraft,
     }));
     logAudit('Atualizou horários de atendimento e mensagem fora de expediente', activeCompany.name);
-    showToast('Horários de atendimento e mensagem fora de horário salvos!', 'success');
+    showToast('Horários de atendimento e mensagem fora de horário salvos na nuvem!', 'success');
   };
 
   const handleApplyStandardWeek = () => {
