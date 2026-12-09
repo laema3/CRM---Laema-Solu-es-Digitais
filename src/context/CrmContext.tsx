@@ -611,11 +611,19 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hasLoadedRemoteRef = useRef<boolean>(false);
   const isApplyingRemoteRef = useRef<boolean>(false);
   const lastRemoteUpdatedAtRef = useRef<number>(0);
+  const lastLocalMutationAtRef = useRef<number>(0);
+  const lastAppliedServerTsRef = useRef<number>(0);
+  const lastAppliedFirestoreTsRef = useRef<number>(0);
 
   // Strip large base64 data URLs before writing to Firestore (1MB document limit)
   const sanitizeWorkspaceForCloud = (comp: CompanyWorkspace): CompanyWorkspace => {
+    const safeLogo =
+      comp.logoUrl && comp.logoUrl.startsWith('data:') && comp.logoUrl.length > 260000
+        ? undefined
+        : comp.logoUrl;
     return {
       ...comp,
+      logoUrl: safeLogo,
       conversations: (comp.conversations || []).map((conv) => ({
         ...conv,
         messages: (conv.messages || []).slice(-150).map((m) => {
@@ -629,8 +637,40 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Merge remote workspace with local custom data so custom users, contacts, and incoming messages are NEVER lost
-  const applyRemoteWorkspace = (remoteCompany: CompanyWorkspace, remoteTs: number) => {
+  const applyRemoteWorkspace = (
+    remoteCompany: CompanyWorkspace,
+    remoteTs: number,
+    source: 'server' | 'firestore' = 'firestore'
+  ) => {
     if (!remoteCompany || !remoteCompany.id) return;
+
+    // Protect fresh local edits (e.g. saving CNPJ, logo, menu config) from being overwritten by an older poll/snapshot
+    const msSinceLocalEdit = Date.now() - lastLocalMutationAtRef.current;
+    if (
+      hasLoadedRemoteRef.current &&
+      msSinceLocalEdit < 4000 &&
+      (remoteTs === 0 || remoteTs <= lastLocalMutationAtRef.current)
+    ) {
+      return;
+    }
+
+    if (source === 'server' && remoteTs > 0 && remoteTs <= lastAppliedServerTsRef.current) {
+      return;
+    }
+    if (
+      source === 'firestore' &&
+      remoteTs > 0 &&
+      remoteTs <= lastAppliedFirestoreTsRef.current
+    ) {
+      return;
+    }
+
+    if (source === 'server' && remoteTs > 0) {
+      lastAppliedServerTsRef.current = remoteTs;
+    }
+    if (source === 'firestore' && remoteTs > 0) {
+      lastAppliedFirestoreTsRef.current = remoteTs;
+    }
     if (remoteTs > 0) {
       lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current, remoteTs);
     }
@@ -728,7 +768,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .then((r) => (r.ok ? r.json() : null))
         .then((res) => {
           if (res && res.workspace && res.workspace.id) {
-            applyRemoteWorkspace(res.workspace, Number(res.updatedAt) || 0);
+            applyRemoteWorkspace(res.workspace, Number(res.updatedAt) || 0, 'server');
             hasLoadedRemoteRef.current = true;
           }
         })
@@ -749,7 +789,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             try {
               const remoteCompany = JSON.parse(data.companyWorkspace);
               const remoteTs = typeof data.clientUpdatedAt === 'number' ? data.clientUpdatedAt : Date.now();
-              applyRemoteWorkspace(remoteCompany, remoteTs);
+              applyRemoteWorkspace(remoteCompany, remoteTs, 'firestore');
             } catch {}
           }
           hasLoadedRemoteRef.current = true;
@@ -759,6 +799,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const sanitized = sanitizeWorkspaceForCloud(activeCompanyRef.current);
           const nowTs = Date.now();
           lastRemoteUpdatedAtRef.current = nowTs;
+          lastAppliedFirestoreTsRef.current = nowTs;
           setDoc(
             compRef,
             {
@@ -794,6 +835,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const sanitized = sanitizeWorkspaceForCloud(activeCompany);
       const nowTs = Date.now();
       lastRemoteUpdatedAtRef.current = nowTs;
+      lastAppliedServerTsRef.current = nowTs;
+      lastAppliedFirestoreTsRef.current = nowTs;
 
       // Save to Firestore (shared across all computers & deploys)
       const compRef = doc(db, 'companies', 'dedetimax');
@@ -817,7 +860,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workspace: sanitized, updatedAt: nowTs }),
       }).catch(() => {});
-    }, 600);
+    }, 250);
 
     return () => clearTimeout(timer);
   }, [activeCompany]);
@@ -1750,6 +1793,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateActiveCompany = (
     updater: (company: CompanyWorkspace) => CompanyWorkspace
   ) => {
+    lastLocalMutationAtRef.current = Date.now();
+    isApplyingRemoteRef.current = false;
     setActiveCompany((prev) => updater(prev));
   };
 

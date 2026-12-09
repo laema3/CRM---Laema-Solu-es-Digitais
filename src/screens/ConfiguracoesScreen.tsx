@@ -76,6 +76,13 @@ export const ConfiguracoesScreen: React.FC = () => {
   const [compLogoUrl, setCompLogoUrl] = useState(activeCompany.logoUrl || '');
   const [compNiche, setCompNiche] = useState<CompanyNiche>(activeCompany.niche);
 
+  useEffect(() => {
+    setCompName(activeCompany.name);
+    setCompCnpj(activeCompany.cnpj);
+    setCompLogoUrl(activeCompany.logoUrl || '');
+    setCompNiche(activeCompany.niche);
+  }, [activeCompany.name, activeCompany.cnpj, activeCompany.logoUrl, activeCompany.niche]);
+
   // Horários de atendimento form
   const [hoursDraft, setHoursDraft] = useState<BusinessHoursConfig>(
     activeCompany.businessHours
@@ -232,22 +239,60 @@ export const ConfiguracoesScreen: React.FC = () => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      setCompLogoUrl(reader.result as string);
+      const rawDataUrl = reader.result as string;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxSize = 256;
+          let targetW = img.width || maxSize;
+          let targetH = img.height || maxSize;
+          if (targetW > maxSize || targetH > maxSize) {
+            const ratio = Math.min(maxSize / targetW, maxSize / targetH);
+            targetW = Math.max(1, Math.round(targetW * ratio));
+            targetH = Math.max(1, Math.round(targetH * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            setCompLogoUrl(rawDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          let compressed = canvas.toDataURL('image/png');
+          if (compressed.length > 95000) {
+            compressed = canvas.toDataURL('image/jpeg', 0.85);
+          }
+          setCompLogoUrl(compressed);
+          showToast('Logo carregada! Clique em "Salvar dados da empresa" para aplicar.', 'info');
+        } catch {
+          setCompLogoUrl(rawDataUrl);
+        }
+      };
+      img.onerror = () => {
+        setCompLogoUrl(rawDataUrl);
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleSaveCompany = (e: React.FormEvent) => {
     e.preventDefault();
+    const nextName = compName.trim() || activeCompany.name;
+    const nextCnpj = compCnpj.trim();
+    const nextLogo = compLogoUrl.trim();
     updateActiveCompany((comp) => ({
       ...comp,
-      name: compName.trim() || comp.name,
-      cnpj: compCnpj.trim() || comp.cnpj,
-      logoUrl: compLogoUrl.trim() || undefined,
+      name: nextName,
+      cnpj: nextCnpj,
+      logoUrl: nextLogo,
       niche: compNiche,
     }));
-    logAudit('Atualizou dados cadastrais e nicho da empresa', compName);
-    showToast('Dados da empresa atualizados com sucesso!', 'success');
+    logAudit('Atualizou dados cadastrais e logo da empresa', nextName);
+    showToast('Dados da empresa e logomarca salvos com sucesso!', 'success');
   };
 
   const handleSendInvite = (e: React.FormEvent) => {
@@ -446,13 +491,24 @@ export const ConfiguracoesScreen: React.FC = () => {
                       onChange={handleLogoFileChange}
                       className="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-purple-50 file:text-[#6D28D9] hover:file:bg-purple-100 cursor-pointer"
                     />
-                    <input
-                      type="text"
-                      value={compLogoUrl}
-                      onChange={(e) => setCompLogoUrl(e.target.value)}
-                      placeholder="Ou cole a URL da imagem aqui"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={compLogoUrl}
+                        onChange={(e) => setCompLogoUrl(e.target.value)}
+                        placeholder="Ou cole a URL da imagem aqui"
+                        className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                      />
+                      {compLogoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setCompLogoUrl('')}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-rose-600 hover:bg-rose-50 shrink-0"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
