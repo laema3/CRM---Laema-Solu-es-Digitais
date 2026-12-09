@@ -272,7 +272,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
               className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors text-left shadow-2xs"
             >
               <span className="text-xs font-medium text-slate-800 truncate">
-                {activeUser.name} · {activeUser.role === 'master' ? 'Master' : 'Atendente normal'}
+                {activeUser.name} · {activeUser.role === 'master' ? 'Master' : activeUser.role === 'administrativo' ? 'Administrativo' : 'Atendente normal'}
               </span>
               <ChevronDown
                 className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${
@@ -300,7 +300,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                       u.id === activeUser.id ? 'bg-purple-50 text-[#6D28D9] font-semibold' : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    <span className="truncate">{u.name} ({u.role === 'master' ? 'Master' : 'Atendente normal'})</span>
+                    <span className="truncate">{u.name} ({u.role === 'master' ? 'Master' : u.role === 'administrativo' ? 'Administrativo' : 'Atendente normal'})</span>
                     {u.id === activeUser.id && <span className="text-[10px] text-emerald-600 font-bold">Ativo</span>}
                   </button>
                 ))}

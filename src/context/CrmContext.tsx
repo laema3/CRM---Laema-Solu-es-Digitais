@@ -38,6 +38,8 @@ import {
   SectionId,
   TeamUser,
   ALL_MENU_SECTIONS,
+  DEFAULT_MASTER_SECTIONS,
+  DEFAULT_ATENDENTE_SECTIONS,
   isSectionAllowedForUser,
 } from '../types/crm';
 import {
@@ -230,18 +232,38 @@ function loadInitialState(): {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed.company && parsed.company.id) {
+        const loadedUsers = parsed.company.users || INITIAL_COMPANY.users;
+        const hasLazaro = loadedUsers.some((u: TeamUser) => u.id === 'usr-lazaro' || u.name.toLowerCase().includes('lazar'));
+        const finalUsers = hasLazaro ? loadedUsers : [
+          {
+            id: 'usr-lazaro',
+            name: 'Lázaro',
+            email: 'lazaro@dedetimax.com.br',
+            password: 'laz.ls2028',
+            role: 'master',
+            sectorIds: ['sec-comercial', 'sec-tecnico', 'sec-financeiro', 'sec-suporte'],
+            status: 'online',
+            initials: 'LZ',
+            avatarBg: '#059669',
+            allowedSections: DEFAULT_MASTER_SECTIONS,
+          },
+          ...loadedUsers,
+        ];
+
         return {
           company: {
             ...INITIAL_COMPANY,
             ...parsed.company,
+            users: finalUsers.map((u: TeamUser) => ({
+              ...u,
+              allowedSections: u.role === 'master' ? DEFAULT_MASTER_SECTIONS : (u.allowedSections || DEFAULT_ATENDENTE_SECTIONS),
+            })),
             businessHours:
               parsed.company.businessHours || INITIAL_COMPANY.businessHours,
           },
-          activeUserId: parsed.activeUserId || parsed.company.users[0]?.id || '',
+          activeUserId: parsed.activeUserId || finalUsers[0]?.id || '',
           notifications: parsed.notifications || INITIAL_NOTIFICATIONS,
         };
-      }
     }
   } catch {
     // Fallback to seed data

@@ -107,6 +107,18 @@ export const INITIAL_COMPANY: CompanyWorkspace = {
     ],
     users: [
       {
+        id: 'usr-lazaro',
+        name: 'Lázaro',
+        email: 'lazaro@dedetimax.com.br',
+        password: 'laz.ls2028',
+        role: 'master',
+        sectorIds: ['sec-comercial', 'sec-tecnico', 'sec-financeiro', 'sec-suporte'],
+        status: 'online',
+        initials: 'LZ',
+        avatarBg: '#059669',
+        allowedSections: DEFAULT_MASTER_SECTIONS,
+      },
+      {
         id: 'usr-juliana',
         name: 'Juliana Souza',
         email: 'juliana@dedetimax.com.br',

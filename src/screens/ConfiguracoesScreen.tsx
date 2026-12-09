@@ -878,7 +878,8 @@ export const ConfiguracoesScreen: React.FC = () => {
                   onChange={(e) => setInviteRole(e.target.value as UserRole)}
                   className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                 >
-                  <option value="usuario">Usuário</option>
+                  <option value="usuario">Atendente normal</option>
+                  <option value="administrativo">Administrativo</option>
                   <option value="master">Master</option>
                 </select>
                 <select
@@ -919,7 +920,7 @@ export const ConfiguracoesScreen: React.FC = () => {
                           </span>
                           <span className="text-slate-500">
                             {' '}
-                            · {inv.role === 'master' ? 'Master' : 'Atendente normal'} ·{' '}
+                            · {inv.role === 'master' ? 'Master' : inv.role === 'administrativo' ? 'Administrativo' : 'Atendente normal'} ·{' '}
                             {inv.sectorName}
                           </span>
                         </div>

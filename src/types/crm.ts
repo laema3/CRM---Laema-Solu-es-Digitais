@@ -14,7 +14,7 @@ export type SectionId =
 
 export type ChannelType = 'whatsapp' | 'instagram' | 'facebook';
 
-export type UserRole = 'master' | 'usuario';
+export type UserRole = 'master' | 'administrativo' | 'usuario';
 
 export type CompanyNiche =
   | 'controle_de_pragas'
@@ -145,6 +145,19 @@ export const DEFAULT_MASTER_SECTIONS: SectionId[] = [
   'redes_sociais',
 ];
 
+export const DEFAULT_ADMIN_SECTIONS: SectionId[] = [
+  'painel',
+  'caixa',
+  'chatbot',
+  'followups',
+  'funil',
+  'contatos',
+  'cobrancas',
+  'relatorios',
+  'setores',
+  'configuracoes',
+];
+
 export const DEFAULT_ATENDENTE_SECTIONS: SectionId[] = [
   'painel',
   'caixa',
@@ -164,6 +177,9 @@ export const isSectionAllowedForUser = (
   }
   if (user.role === 'master') {
     return true;
+  }
+  if (user.role === 'administrativo') {
+    return DEFAULT_ADMIN_SECTIONS.includes(sectionId);
   }
   return DEFAULT_ATENDENTE_SECTIONS.includes(sectionId);
 };

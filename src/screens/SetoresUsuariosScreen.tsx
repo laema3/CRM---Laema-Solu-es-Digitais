@@ -17,6 +17,7 @@ import {
 import { useCrm } from '../context/CrmContext';
 import {
   ALL_MENU_SECTIONS,
+  DEFAULT_ADMIN_SECTIONS,
   DEFAULT_ATENDENTE_SECTIONS,
   DEFAULT_MASTER_SECTIONS,
   Sector,
@@ -140,9 +141,10 @@ export const SetoresUsuariosScreen: React.FC = () => {
     setURole(newRole);
     if (newRole === 'master') {
       setUAllowedSections(DEFAULT_MASTER_SECTIONS);
+    } else if (newRole === 'administrativo') {
+      setUAllowedSections(DEFAULT_ADMIN_SECTIONS);
     } else {
-      // If had all, suggest default attendant set
-      if (uAllowedSections.length === DEFAULT_MASTER_SECTIONS.length) {
+      if (uAllowedSections.length >= DEFAULT_ADMIN_SECTIONS.length) {
         setUAllowedSections(DEFAULT_ATENDENTE_SECTIONS);
       }
     }
@@ -447,15 +449,19 @@ export const SetoresUsuariosScreen: React.FC = () => {
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold ${
                             u.role === 'master'
                               ? 'bg-purple-50 text-[#6D28D9] border border-purple-200'
+                              : u.role === 'administrativo'
+                              ? 'bg-amber-50 text-amber-900 border border-amber-200'
                               : 'bg-sky-50 text-sky-800 border border-sky-200'
                           }`}
                         >
                           {u.role === 'master' ? (
                             <Shield className="w-3.5 h-3.5" />
+                          ) : u.role === 'administrativo' ? (
+                            <ShieldCheck className="w-3.5 h-3.5" />
                           ) : (
                             <UserCheck className="w-3.5 h-3.5" />
                           )}
-                          {u.role === 'master' ? 'Master' : 'Atendente normal'}
+                          {u.role === 'master' ? 'Master' : u.role === 'administrativo' ? 'Administrativo' : 'Atendente normal'}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-xs">
@@ -716,6 +722,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white font-medium focus:outline-none focus:border-[#6D28D9]"
                   >
                     <option value="usuario">Atendente normal</option>
+                    <option value="administrativo">Administrativo</option>
                     <option value="master">Master (Admin total)</option>
                   </select>
                 </div>
