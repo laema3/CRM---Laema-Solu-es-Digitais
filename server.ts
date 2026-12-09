@@ -23,9 +23,13 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Fixed server-side directories (never user-supplied)
-const AUTH_DIR = path.resolve(__dirname, '.baileys_auth');
-const DATA_DIR = path.resolve(__dirname, '.baileys_data');
+// Fixed server-side directories (supports persistent volume via env vars)
+const AUTH_DIR = process.env.WA_AUTH_DIR
+  ? path.resolve(process.env.WA_AUTH_DIR)
+  : path.resolve(__dirname, '.baileys_auth');
+const DATA_DIR = process.env.WA_DATA_DIR
+  ? path.resolve(process.env.WA_DATA_DIR)
+  : path.resolve(__dirname, '.baileys_data');
 const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 const FOLLOWUPS_FILE = path.join(DATA_DIR, 'scheduled_followups.json');
 const logger = pino({ level: 'silent' });

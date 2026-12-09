@@ -114,9 +114,17 @@ export const CaixaEntradaScreen: React.FC = () => {
   } = useCrm();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterTab, setFilterTab] = useState<'todas' | 'sem_resposta' | 'minhas'>(
-    'todas'
-  );
+  const [filterTab, setFilterTab] = useState<
+    | 'todas'
+    | 'minhas'
+    | 'fila'
+    | 'ia'
+    | 'chatbot'
+    | 'grupos'
+    | 'nao_lidas'
+    | 'sem_resposta'
+    | 'fechadas'
+  >('todas');
   const [channelFilter, setChannelFilter] = useState<'todos' | ChannelType>(
     'todos'
   );
@@ -239,11 +247,33 @@ export const CaixaEntradaScreen: React.FC = () => {
         return false;
       }
 
-      if (filterTab === 'sem_resposta' && (!conv.unanswered || conv.status === 'finalizada')) {
-        return false;
-      }
-      if (filterTab === 'minhas' && conv.assigneeId !== activeUser.id) {
-        return false;
+      // Tab Filtering Rules
+      if (filterTab === 'minhas') {
+        if (conv.assigneeId !== activeUser.id) return false;
+      } else if (filterTab === 'fila') {
+        // Fila: assignees unassigned or in queue
+        if (conv.assigneeId && conv.assigneeId !== activeUser.id) return false;
+      } else if (filterTab === 'ia') {
+        // I.A: conversations handled by automated agent or tagged AI
+        const hasAiTag = contact.tags?.some((t) => t.toLowerCase().includes('ia') || t.toLowerCase().includes('bot'));
+        if (!hasAiTag && !conv.lastMessage.toLowerCase().includes('bot')) return false;
+      } else if (filterTab === 'chatbot') {
+        // Chatbot interactions
+        const isBot = contact.source === 'whatsapp' && conv.messages.some((m) => m.sender === 'system' || m.text.includes('*'));
+        if (!isBot) return false;
+      } else if (filterTab === 'grupos') {
+        // Grupos: contacts or JIDs containing group indicators
+        const isGroup = contact.name.toLowerCase().includes('grupo') || contact.phone.includes('g.us') || contact.address.toLowerCase().includes('grupo');
+        if (!isGroup) return false;
+      } else if (filterTab === 'nao_lidas') {
+        if (conv.unreadCount <= 0) return false;
+      } else if (filterTab === 'sem_resposta') {
+        if (!conv.unanswered || conv.status === 'finalizada') return false;
+      } else if (filterTab === 'fechadas') {
+        if (conv.status !== 'finalizada') return false;
+      } else {
+        // 'todas': hide finished unless explicitly selected or general active
+        if (conv.status === 'finalizada') return false;
       }
 
       if (searchTerm.trim()) {
@@ -760,6 +790,37 @@ export const CaixaEntradaScreen: React.FC = () => {
               <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Criar chamada</span>
             </button>
+          </div>
+
+          {/* Inbox Filter Tabs */}
+          <div className="flex items-center gap-1 overflow-x-auto pt-1 pb-1 scrollbar-none text-[11px]">
+            {[
+              { id: 'todas', label: 'TODAS' },
+              { id: 'minhas', label: 'MEUS' },
+              { id: 'fila', label: 'FILA' },
+              { id: 'ia', label: 'I.A' },
+              { id: 'chatbot', label: 'CHATBOT' },
+              { id: 'grupos', label: 'GRUPOS' },
+              { id: 'nao_lidas', label: 'NÃO LIDAS' },
+              { id: 'sem_resposta', label: 'NÃO RESPONDIDAS' },
+              { id: 'fechadas', label: 'FECHADAS' },
+            ].map((tab) => {
+              const active = filterTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilterTab(tab.id as any)}
+                  className={`px-2.5 py-1.5 rounded-lg font-bold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-[#15803D] text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
