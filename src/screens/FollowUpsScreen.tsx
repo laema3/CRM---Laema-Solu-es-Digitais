@@ -6,19 +6,21 @@ import {
   Clock,
   Loader2,
   MessageSquare,
+  Pencil,
   Play,
   Plus,
   Save,
   Search,
   Send,
   Sparkles,
+  Trash2,
   UserCheck,
   UserPlus,
   X,
   Zap,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
-import { Contact, Conversation, FollowUpItem } from '../types/crm';
+import { Contact, Conversation, FollowUpItem, FollowUpRule } from '../types/crm';
 import {
   computeFollowUpGroup,
   getLocalIsoDate,
@@ -56,6 +58,16 @@ export const FollowUpsScreen: React.FC = () => {
   const [customMessage, setCustomMessage] = useState('');
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [togglingAutoId, setTogglingAutoId] = useState<string | null>(null);
+
+  // Regras automáticas: Adicionar / Editar / Excluir
+  const [ruleModalOpen, setRuleModalOpen] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [ruleTitle, setRuleTitle] = useState('');
+  const [ruleDescription, setRuleDescription] = useState('');
+  const [ruleTriggerDays, setRuleTriggerDays] = useState(3);
+  const [ruleTemplateName, setRuleTemplateName] = useState('Retomar contato');
+  const [ruleActive, setRuleActive] = useState(true);
+  const [deleteRuleTarget, setDeleteRuleTarget] = useState<FollowUpRule | null>(null);
 
   const isWhatsAppConnected = activeCompany.whatsapp.status === 'conectado';
 
@@ -176,6 +188,85 @@ export const FollowUpsScreen: React.FC = () => {
       ),
     }));
     showToast('Regra automática atualizada.', 'info');
+  };
+
+  const openNewRuleModal = () => {
+    setEditingRuleId(null);
+    setRuleTitle('');
+    setRuleDescription('');
+    setRuleTriggerDays(3);
+    setRuleTemplateName(activeCompany.templates?.[0]?.name || 'Retomar contato');
+    setRuleActive(true);
+    setRuleModalOpen(true);
+  };
+
+  const openEditRuleModal = (rule: FollowUpRule) => {
+    setEditingRuleId(rule.id);
+    setRuleTitle(rule.title);
+    setRuleDescription(rule.description);
+    setRuleTriggerDays(rule.triggerDays || 1);
+    setRuleTemplateName(rule.templateName || 'Retomar contato');
+    setRuleActive(rule.active);
+    setRuleModalOpen(true);
+  };
+
+  const handleSaveRule = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = ruleTitle.trim();
+    if (!cleanTitle) {
+      showToast('Por favor, informe o título da regra.', 'warning');
+      return;
+    }
+
+    if (editingRuleId) {
+      updateActiveCompany((comp) => ({
+        ...comp,
+        followupRules: comp.followupRules.map((r) =>
+          r.id === editingRuleId
+            ? {
+                ...r,
+                title: cleanTitle,
+                description: ruleDescription.trim(),
+                triggerDays: Math.max(1, Number(ruleTriggerDays) || 1),
+                templateName: ruleTemplateName.trim() || 'Retomar contato',
+                active: ruleActive,
+              }
+            : r
+        ),
+      }));
+      showToast('Regra automática atualizada com sucesso.', 'success');
+    } else {
+      const newRule: FollowUpRule = {
+        id: `rule-${Date.now()}`,
+        title: cleanTitle,
+        description: ruleDescription.trim(),
+        triggerDays: Math.max(1, Number(ruleTriggerDays) || 1),
+        templateName: ruleTemplateName.trim() || 'Retomar contato',
+        active: ruleActive,
+      };
+      updateActiveCompany((comp) => ({
+        ...comp,
+        followupRules: [newRule, ...comp.followupRules],
+      }));
+      showToast('Nova regra automática criada com sucesso.', 'success');
+    }
+
+    setRuleModalOpen(false);
+  };
+
+  const handlePromptDeleteRule = (rule: FollowUpRule) => {
+    setDeleteRuleTarget(rule);
+  };
+
+  const handleConfirmDeleteRule = () => {
+    if (!deleteRuleTarget) return;
+    const deletedTitle = deleteRuleTarget.title;
+    updateActiveCompany((comp) => ({
+      ...comp,
+      followupRules: comp.followupRules.filter((r) => r.id !== deleteRuleTarget.id),
+    }));
+    setDeleteRuleTarget(null);
+    showToast(`Regra "${deletedTitle}" excluída com sucesso.`, 'success');
   };
 
   const handleApplyActiveRules = async () => {
@@ -737,60 +828,115 @@ export const FollowUpsScreen: React.FC = () => {
         <div className="xl:col-span-4 space-y-5">
           {/* Automatic Rules */}
           <div className="bg-white border border-slate-200/80 rounded-[12px] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-amber-600" />
                 <h3 className="font-display font-bold text-sm text-slate-900">
                   Regras automáticas
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleApplyActiveRules()}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] hover:underline"
-              >
-                <Play className="w-3 h-3" />
-                Executar agora
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openNewRuleModal}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] hover:underline"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Nova regra
+                </button>
+                <span className="text-slate-300">·</span>
+                <button
+                  type="button"
+                  onClick={() => void handleApplyActiveRules()}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:underline"
+                >
+                  <Play className="w-3 h-3" />
+                  Executar agora
+                </button>
+              </div>
             </div>
 
             <div className="space-y-3">
               {activeCompany.followupRules.map((rule) => (
                 <div
                   key={rule.id}
-                  className="p-3.5 rounded-[10px] bg-[#F4F6F8] border border-slate-200/70 flex items-start justify-between gap-3"
+                  className="p-3.5 rounded-[10px] bg-[#F4F6F8] border border-slate-200/70 flex flex-col gap-2.5 transition-all hover:border-slate-300"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900">
-                      {rule.title}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-slate-900">
+                          {rule.title}
+                        </span>
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 tabular-nums">
+                          {rule.triggerDays === 1 ? '1 dia' : `${rule.triggerDays} dias`}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                        {rule.description}
+                      </p>
+                      <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5 flex-wrap">
+                        <span>Modelo:</span>
+                        <span className="font-medium text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {rule.templateName}
+                        </span>
+                      </div>
                     </div>
-                    <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                      {rule.description}
-                    </p>
-                    <div className="text-[11px] text-slate-500 mt-1.5">
-                      Modelo:{' '}
-                      <span className="font-medium text-slate-700">
-                        {rule.templateName}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={rule.active}
-                    onClick={() => handleToggleRule(rule.id)}
-                    className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
-                      rule.active ? 'bg-emerald-600' : 'bg-slate-300'
-                    }`}
-                  >
-                    <span
-                      className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
-                        rule.active ? 'translate-x-5' : 'translate-x-1'
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={rule.active}
+                      onClick={() => handleToggleRule(rule.id)}
+                      title={rule.active ? 'Desativar regra' : 'Ativar regra'}
+                      className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
+                        rule.active ? 'bg-emerald-600' : 'bg-slate-300'
                       }`}
-                    />
-                  </button>
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                          rule.active ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/60">
+                    <button
+                      type="button"
+                      onClick={() => openEditRuleModal(rule)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-[#6D28D9] px-2 py-1 rounded hover:bg-slate-200/50 transition-colors"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePromptDeleteRule(rule)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-red-600 hover:text-red-700 px-2 py-1 rounded hover:bg-red-50 transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Excluir
+                    </button>
+                  </div>
                 </div>
               ))}
+
+              {activeCompany.followupRules.length === 0 && (
+                <div className="p-4 rounded-[10px] bg-slate-50 border border-slate-200 text-center space-y-2">
+                  <p className="text-xs text-slate-500">
+                    Nenhuma regra automática cadastrada.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={openNewRuleModal}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-medium"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Criar primeira regra
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1131,6 +1277,173 @@ export const FollowUpsScreen: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal: Adicionar / Editar Regra Automática */}
+      {ruleModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-[12px] border border-slate-200 shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#6D28D9]" />
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  {editingRuleId ? 'Editar regra automática' : 'Nova regra automática'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRuleModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveRule} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Título da regra <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={ruleTitle}
+                  onChange={(e) => setRuleTitle(e.target.value)}
+                  placeholder="Ex.: Retomar contato após 3 dias sem resposta"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#6D28D9]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Descrição detalhada
+                </label>
+                <textarea
+                  rows={2}
+                  value={ruleDescription}
+                  onChange={(e) => setRuleDescription(e.target.value)}
+                  placeholder="Ex.: Agenda lembrete para o atendente caso o cliente não tenha respondido ao orçamento."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:border-[#6D28D9]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Gatilho (dias de espera)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    required
+                    value={ruleTriggerDays}
+                    onChange={(e) =>
+                      setRuleTriggerDays(Math.max(1, parseInt(e.target.value) || 1))
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:outline-none focus:border-[#6D28D9]"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">Dias sem contato para disparar</p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Modelo sugerido
+                  </label>
+                  <input
+                    type="text"
+                    list="template-suggestions"
+                    value={ruleTemplateName}
+                    onChange={(e) => setRuleTemplateName(e.target.value)}
+                    placeholder="Ex.: Retomar contato"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#6D28D9]"
+                  />
+                  <datalist id="template-suggestions">
+                    {activeCompany.templates?.map((t) => (
+                      <option key={t.id} value={t.name} />
+                    ))}
+                    <option value="Retomar contato" />
+                    <option value="Confirmação de visita" />
+                    <option value="Orçamento enviado" />
+                    <option value="Boas-vindas" />
+                  </datalist>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-[10px] bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ruleActive}
+                  onChange={(e) => setRuleActive(e.target.checked)}
+                  className="rounded border-slate-300 text-[#6D28D9] focus:ring-[#6D28D9]"
+                />
+                <div className="text-xs">
+                  <span className="font-semibold text-slate-800">
+                    Regra ativa
+                  </span>
+                  <p className="text-[11px] text-slate-500">
+                    Será considerada nas execuções automáticas de follow-up.
+                  </p>
+                </div>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setRuleModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium"
+                >
+                  {editingRuleId ? 'Salvar alterações' : 'Criar regra'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirmar Exclusão de Regra */}
+      {deleteRuleTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-[12px] border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-full bg-red-100 text-red-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Excluir regra automática?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Tem certeza de que deseja excluir a regra{' '}
+                  <strong className="text-slate-900">&ldquo;{deleteRuleTarget.title}&rdquo;</strong>?
+                  Esta ação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeleteRuleTarget(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteRule}
+                className="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
+              >
+                Sim, excluir regra
+              </button>
+            </div>
           </div>
         </div>
       )}
