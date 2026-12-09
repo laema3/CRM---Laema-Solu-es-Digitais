@@ -30,6 +30,8 @@ export interface IncomingMetaMessage {
   senderName: string;
   senderHandle?: string;
   text: string;
+  type?: 'text' | 'image' | 'video' | 'audio' | 'pdf';
+  mediaUrl?: string;
   timestamp: number;
 }
 

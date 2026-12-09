@@ -865,8 +865,9 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const chatMsg = {
               id: `meta-in-${msg.id}`,
               sender: 'client' as const,
-              type: 'text' as const,
+              type: (msg.type || 'text') as any,
               text: msg.text,
+              mediaUrl: msg.mediaUrl,
               timestamp: timeStr,
               read: false,
             };

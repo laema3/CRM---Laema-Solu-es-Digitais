@@ -758,8 +758,27 @@ async function extractMessageDetails(
   duration?: string;
   fileName?: string;
 }> {
-  const message = msg.message;
+  let message = msg.message;
   if (!message) return { type: 'text', text: '' };
+
+  // Recursively unwrap common Baileys envelope wrappers (ephemeral, viewOnce, etc.)
+  let depth = 0;
+  while (depth < 6 && message) {
+    if (message.ephemeralMessage?.message) {
+      message = message.ephemeralMessage.message;
+    } else if (message.viewOnceMessage?.message) {
+      message = message.viewOnceMessage.message;
+    } else if (message.viewOnceMessageV2?.message) {
+      message = message.viewOnceMessageV2.message;
+    } else if (message.viewOnceMessageV2Extension?.message) {
+      message = message.viewOnceMessageV2Extension.message;
+    } else if (message.documentWithCaptionMessage?.message) {
+      message = message.documentWithCaptionMessage.message;
+    } else {
+      break;
+    }
+    depth++;
+  }
 
   if (typeof message.conversation === 'string') {
     return { type: 'text', text: message.conversation };
@@ -768,6 +787,13 @@ async function extractMessageDetails(
   if (ext?.text) {
     return { type: 'text', text: ext.text };
   }
+
+  const safeReupload = (update: any) => {
+    if (sockInstance && typeof sockInstance.updateMediaMessage === 'function') {
+      return sockInstance.updateMediaMessage(update);
+    }
+    return Promise.reject(new Error('Socket unavailable for reupload'));
+  };
 
   const img = message.imageMessage as any;
   if (img) {
@@ -778,7 +804,7 @@ async function extractMessageDetails(
         msg,
         'buffer',
         {},
-        { logger, reuploadRequest: sockInstance.updateMediaMessage }
+        { logger, reuploadRequest: safeReupload }
       );
       const mime = img.mimetype || 'image/jpeg';
       mediaUrl = `data:${mime};base64,${buffer.toString('base64')}`;
@@ -801,7 +827,7 @@ async function extractMessageDetails(
         msg,
         'buffer',
         {},
-        { logger, reuploadRequest: sockInstance.updateMediaMessage }
+        { logger, reuploadRequest: safeReupload }
       );
       const mime = vid.mimetype || 'video/mp4';
       mediaUrl = `data:${mime};base64,${buffer.toString('base64')}`;
@@ -826,9 +852,9 @@ async function extractMessageDetails(
         msg,
         'buffer',
         {},
-        { logger, reuploadRequest: sockInstance.updateMediaMessage }
+        { logger, reuploadRequest: safeReupload }
       );
-      const mime = aud.mimetype || 'audio/ogg';
+      const mime = aud.mimetype || 'audio/ogg; codecs=opus';
       mediaUrl = `data:${mime};base64,${buffer.toString('base64')}`;
     } catch (err) {
       console.error('[Baileys] Error downloading audio media:', err);
@@ -852,7 +878,7 @@ async function extractMessageDetails(
         msg,
         'buffer',
         {},
-        { logger, reuploadRequest: sockInstance.updateMediaMessage }
+        { logger, reuploadRequest: safeReupload }
       );
       const mime = doc.mimetype || 'application/pdf';
       mediaUrl = `data:${mime};base64,${buffer.toString('base64')}`;

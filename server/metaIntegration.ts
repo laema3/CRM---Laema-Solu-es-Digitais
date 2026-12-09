@@ -12,6 +12,8 @@ export interface IncomingMetaMessage {
   senderName: string;
   senderHandle?: string;
   text: string;
+  type?: 'text' | 'image' | 'video' | 'audio' | 'pdf';
+  mediaUrl?: string;
   timestamp: number;
 }
 
@@ -295,31 +297,36 @@ export function registerMetaRoutes(
     };
   }
 
-  function extractMetaMessageText(messageObj: Record<string, unknown>): string {
+  function extractMetaMessageDetails(messageObj: Record<string, unknown>): {
+    text: string;
+    type: 'text' | 'image' | 'video' | 'audio' | 'pdf';
+    mediaUrl?: string;
+  } {
     if (typeof messageObj.text === 'string' && messageObj.text.trim()) {
-      return messageObj.text.trim();
+      return { text: messageObj.text.trim(), type: 'text' };
     }
     const attachments = messageObj.attachments;
     if (Array.isArray(attachments) && attachments.length > 0) {
-      const first = attachments[0] as { type?: string };
+      const first = attachments[0] as { type?: string; payload?: { url?: string } };
+      const mediaUrl = typeof first?.payload?.url === 'string' ? first.payload.url : undefined;
       switch (first?.type) {
         case 'image':
-          return '[Imagem recebida]';
+          return { text: '[Imagem recebida]', type: 'image', mediaUrl };
         case 'video':
-          return '[Vídeo recebido]';
+          return { text: '[Vídeo recebido]', type: 'video', mediaUrl };
         case 'audio':
-          return '[Áudio recebido]';
+          return { text: '[Áudio recebido]', type: 'audio', mediaUrl };
         case 'file':
-          return '[Arquivo recebido]';
+          return { text: '[Arquivo recebido]', type: 'pdf', mediaUrl };
         case 'story_mention':
-          return '[Menção em Story]';
+          return { text: '[Menção em Story]', type: 'image', mediaUrl };
         case 'share':
-          return '[Publicação compartilhada]';
+          return { text: '[Publicação compartilhada]', type: 'text', mediaUrl };
         default:
-          return '[Anexo recebido]';
+          return { text: '[Anexo recebido]', type: 'text', mediaUrl };
       }
     }
-    return '';
+    return { text: '', type: 'text' };
   }
 
   function pruneExpiredOAuthStates(): void {
@@ -648,8 +655,8 @@ export function registerMetaRoutes(
         const senderId = ev.sender?.id || '';
         if (!msg || !senderId || msg.is_echo) continue;
 
-        const text = extractMetaMessageText(msg);
-        if (!text) continue;
+        const details = extractMetaMessageDetails(msg);
+        if (!details.text) continue;
 
         const profile = await fetchSenderProfile(channel, senderId);
         const item: IncomingMetaMessage = {
@@ -661,7 +668,9 @@ export function registerMetaRoutes(
           senderId,
           senderName: profile.name,
           senderHandle: profile.handle,
-          text,
+          text: details.text,
+          type: details.type,
+          mediaUrl: details.mediaUrl,
           timestamp: Date.now(),
         };
 

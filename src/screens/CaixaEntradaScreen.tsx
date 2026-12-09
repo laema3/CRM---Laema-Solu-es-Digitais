@@ -20,6 +20,7 @@ import {
   Send,
   Tag,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import {
@@ -130,6 +131,72 @@ export const CaixaEntradaScreen: React.FC = () => {
   // Interactive media playback states
   const [playingMediaId, setPlayingMediaId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [lightboxVideo, setLightboxVideo] = useState<{ url: string; title?: string } | null>(null);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const handleTogglePlayAudio = (msgId: string, mediaUrl?: string) => {
+    if (playingMediaId === msgId) {
+      if (currentAudioRef.current) {
+        currentAudioRef.current.pause();
+        currentAudioRef.current = null;
+      }
+      setPlayingMediaId(null);
+      return;
+    }
+
+    if (currentAudioRef.current) {
+      currentAudioRef.current.pause();
+      currentAudioRef.current = null;
+    }
+
+    setPlayingMediaId(msgId);
+
+    if (mediaUrl) {
+      const audio = new Audio(mediaUrl);
+      currentAudioRef.current = audio;
+      audio.onended = () => {
+        setPlayingMediaId(null);
+        currentAudioRef.current = null;
+      };
+      audio.onerror = () => {
+        playSynthesizedAudioPreview();
+      };
+      audio.play().catch(() => {
+        playSynthesizedAudioPreview();
+      });
+    } else {
+      playSynthesizedAudioPreview();
+    }
+  };
+
+  const playSynthesizedAudioPreview = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) {
+        setTimeout(() => setPlayingMediaId(null), 1500);
+        return;
+      }
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.3);
+      osc.frequency.exponentialRampToValueAtTime(550, ctx.currentTime + 0.6);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(0.01, ctx.currentTime + 1.2);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 1.2);
+      setTimeout(() => {
+        setPlayingMediaId(null);
+        try { ctx.close(); } catch {}
+      }, 1500);
+    } catch {
+      setTimeout(() => setPlayingMediaId(null), 1500);
+    }
+  };
 
   // Follow-up modal state
   const [followupModalOpen, setFollowupModalOpen] = useState(false);
@@ -917,6 +984,18 @@ export const CaixaEntradaScreen: React.FC = () => {
                 const isAgent = msg.sender === 'agent';
                 const isPlaying = playingMediaId === msg.id;
 
+                const isImage = msg.type === 'image' || msg.text?.startsWith('[Imagem recebida]') || msg.text?.startsWith('[Imagem]');
+                const isVideo = msg.type === 'video' || msg.text?.startsWith('[Vídeo recebido]') || msg.text?.startsWith('[Vídeo]');
+                const isAudio = msg.type === 'audio' || msg.text?.startsWith('[Áudio recebido]') || msg.text?.startsWith('[Áudio]');
+                const isPdf = msg.type === 'pdf' || msg.text?.startsWith('[Arquivo]');
+
+                const isGenericPlaceholder =
+                  msg.text === '[Vídeo recebido]' ||
+                  msg.text === '[Imagem recebida]' ||
+                  msg.text === '[Áudio recebido]' ||
+                  msg.text === '[Arquivo recebido]';
+                const captionText = isGenericPlaceholder ? null : msg.text;
+
                 return (
                   <div
                     key={msg.id}
@@ -930,35 +1009,63 @@ export const CaixaEntradaScreen: React.FC = () => {
                       }`}
                     >
                       {/* IMAGE MESSAGE */}
-                      {msg.type === 'image' && (
+                      {isImage && (
                         <div className="mb-2">
                           <button
                             type="button"
-                            onClick={() => setLightboxImage(msg.mediaUrl || null)}
-                            className="bg-[#FEF08A] rounded-xl p-8 flex flex-col items-center justify-center text-amber-900 hover:bg-amber-200/70 transition-colors w-72 max-w-full cursor-pointer border border-amber-300/40 text-center"
+                            onClick={() => setLightboxImage(msg.mediaUrl || KITCHEN_IMG_URL)}
+                            className="rounded-xl overflow-hidden hover:opacity-95 transition-opacity max-w-full cursor-pointer text-left block group border border-amber-300/40"
+                            title="Clique para ampliar"
                           >
-                            <ImageIcon className="w-8 h-8 text-amber-800 mb-2" />
-                            <span className="text-xs font-semibold">
-                              {msg.fileName || 'foto_armario.jpg'}
-                            </span>
+                            {msg.mediaUrl && !msg.mediaUrl.includes('whatsapp_kitchen') ? (
+                              <div className="relative">
+                                <img
+                                  src={msg.mediaUrl}
+                                  alt={msg.fileName || 'Imagem recebida'}
+                                  className="max-h-64 rounded-xl object-cover w-full shadow-2xs"
+                                />
+                                <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-semibold rounded-xl gap-1">
+                                  <ZoomIn className="w-4 h-4" /> Ampliar foto
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="bg-[#FEF08A] rounded-xl p-8 flex flex-col items-center justify-center text-amber-900 w-72 max-w-full text-center">
+                                <ImageIcon className="w-8 h-8 text-amber-800 mb-2 group-hover:scale-105 transition-transform" />
+                                <span className="text-xs font-semibold">
+                                  {msg.fileName || 'foto_armario.jpg'}
+                                </span>
+                                <span className="text-[10px] text-amber-800/80 mt-1 inline-flex items-center gap-1">
+                                  <ZoomIn className="w-3 h-3" /> Clique para ampliar
+                                </span>
+                              </div>
+                            )}
                           </button>
                         </div>
                       )}
 
                       {/* VIDEO MESSAGE */}
-                      {msg.type === 'video' && (
+                      {isVideo && (
                         <div className="mb-2">
                           <div
-                            onClick={() => setPlayingMediaId(isPlaying ? null : msg.id)}
+                            onClick={() => {
+                              if (msg.mediaUrl) {
+                                setLightboxVideo({
+                                  url: msg.mediaUrl,
+                                  title: msg.fileName || 'Vídeo recebido',
+                                });
+                              } else {
+                                setLightboxVideo({
+                                  url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+                                  title: msg.fileName || 'video_cozinha.mp4',
+                                });
+                              }
+                            }}
                             className="bg-[#1E293B] rounded-xl text-white p-4 relative w-72 max-w-full h-44 flex flex-col justify-between overflow-hidden shadow-xs cursor-pointer group"
+                            title="Clique para assistir ao vídeo"
                           >
                             <div className="absolute inset-0 flex items-center justify-center">
-                              <div className="w-12 h-12 rounded-full bg-white text-slate-900 flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
-                                {isPlaying ? (
-                                  <Pause className="w-5 h-5 fill-slate-900 text-slate-900" />
-                                ) : (
-                                  <Play className="w-5 h-5 ml-0.5 fill-slate-900 text-slate-900" />
-                                )}
+                              <div className="w-12 h-12 rounded-full bg-white text-slate-900 flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
+                                <Play className="w-5 h-5 ml-0.5 fill-slate-900 text-slate-900" />
                               </div>
                             </div>
                             <div className="z-10" />
@@ -975,62 +1082,77 @@ export const CaixaEntradaScreen: React.FC = () => {
                       )}
 
                       {/* AUDIO MESSAGE */}
-                      {msg.type === 'audio' && (
-                        <div className="flex items-center gap-2.5 py-1 min-w-[210px]">
+                      {isAudio && (
+                        <div className="flex items-center gap-2.5 py-1 min-w-[220px]">
                           <button
                             type="button"
-                            onClick={() =>
-                              setPlayingMediaId(isPlaying ? null : msg.id)
-                            }
-                            className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow-2xs"
+                            onClick={() => handleTogglePlayAudio(msg.id, msg.mediaUrl)}
+                            className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow-2xs transition-transform active:scale-95"
                             aria-label={isPlaying ? 'Pausar áudio' : 'Ouvir áudio'}
                           >
                             {isPlaying ? (
-                              <Pause className="w-4 h-4" />
+                              <Pause className="w-4 h-4 fill-white" />
                             ) : (
-                              <Play className="w-4 h-4 ml-0.5" />
+                              <Play className="w-4 h-4 ml-0.5 fill-white" />
                             )}
                           </button>
-                          <div className="flex-1">
+                          <div className="flex-1 min-w-0">
                             <div className="flex items-end gap-[2px] h-6">
                               {[35, 65, 90, 50, 80, 40, 75, 95, 55, 45, 85, 60, 40, 70, 50, 30].map(
                                 (h, idx) => (
                                   <span
                                     key={idx}
-                                    className={`w-1 rounded-full transition-colors ${
-                                      isPlaying && idx < 9
-                                        ? 'bg-emerald-600'
+                                    className={`w-1 rounded-full transition-all duration-150 ${
+                                      isPlaying && idx <= 10
+                                        ? 'bg-emerald-600 animate-pulse'
+                                        : isPlaying
+                                        ? 'bg-emerald-500'
                                         : 'bg-slate-400/70'
                                     }`}
-                                    style={{ height: `${h}%` }}
+                                    style={{
+                                      height: isPlaying ? `${Math.max(25, (h * 1.1) % 100)}%` : `${h}%`,
+                                    }}
                                   />
                                 )
                               )}
                             </div>
                             <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
-                              {isPlaying ? '0:12 / ' : ''}
-                              {msg.duration || '0:24'} · Mensagem de voz
+                              {isPlaying ? 'Reproduzindo áudio...' : `${msg.duration || '0:24'} · Mensagem de voz`}
                             </div>
                           </div>
                         </div>
                       )}
 
                       {/* PDF DOCUMENT */}
-                      {msg.type === 'pdf' && (
-                        <div className="mb-2 inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/70 border border-emerald-200/80 shadow-2xs">
-                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px] uppercase tracking-wider">
-                            PDF
-                          </span>
-                          <span className="text-xs font-semibold text-slate-800 truncate">
-                            {msg.fileName || 'orcamento_cupim.pdf'}
-                          </span>
+                      {isPdf && (
+                        <div className="mb-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (msg.mediaUrl) {
+                                window.open(msg.mediaUrl, '_blank');
+                              } else {
+                                showToast('Visualização do orçamento PDF.', 'info');
+                              }
+                            }}
+                            className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/70 hover:bg-white border border-emerald-200/80 shadow-2xs cursor-pointer text-left transition-colors"
+                            title="Clique para abrir documento"
+                          >
+                            <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px] uppercase tracking-wider">
+                              PDF
+                            </span>
+                            <span className="text-xs font-semibold text-slate-800 truncate">
+                              {msg.fileName || 'orcamento_cupim.pdf'}
+                            </span>
+                            <Download className="w-3.5 h-3.5 text-slate-400 ml-1" />
+                          </button>
                         </div>
                       )}
 
-                      {/* Message text */}
-                      {msg.text && (
-                        <p className="text-[13px] leading-relaxed whitespace-pre-wrap">
-                          {msg.text}
+                      {/* Message text / Caption */}
+                      {captionText && (
+                        <p className="text-[13px] leading-relaxed whitespace-pre-wrap mt-1">
+                          {captionText}
                         </p>
                       )}
 
@@ -1344,6 +1466,40 @@ export const CaixaEntradaScreen: React.FC = () => {
               referrerPolicy="no-referrer"
               className="max-h-[85vh] rounded-[12px] object-contain"
             />
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox for Video Messages */}
+      {lightboxVideo && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setLightboxVideo(null)}
+        >
+          <div
+            className="relative max-w-2xl w-full bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-700"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-slate-800 text-white flex items-center justify-between border-b border-slate-700">
+              <span className="text-sm font-semibold truncate">
+                {lightboxVideo.title || 'Vídeo recebido'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxVideo(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-700 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 bg-black flex items-center justify-center">
+              <video
+                controls
+                autoPlay
+                src={lightboxVideo.url}
+                className="max-h-[75vh] w-full rounded-lg"
+              />
+            </div>
           </div>
         </div>
       )}
