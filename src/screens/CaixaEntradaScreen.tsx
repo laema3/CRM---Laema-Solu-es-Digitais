@@ -16,10 +16,12 @@ import {
   Paperclip,
   Pause,
   Play,
+  Phone,
   Plus,
   Search,
   Send,
   Tag,
+  UserCheck,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -241,6 +243,41 @@ export const CaixaEntradaScreen: React.FC = () => {
   const [newCallPhone, setNewCallPhone] = useState('');
   const [newCallChannel, setNewCallChannel] = useState<ChannelType>('whatsapp');
   const [newCallSectorId, setNewCallSectorId] = useState('');
+
+  // Active Call Modal State
+  const [activeCallModalOpen, setActiveCallModalOpen] = useState(false);
+  const [callTimerSeconds, setCallTimerSeconds] = useState(0);
+
+  useEffect(() => {
+    let interval: any;
+    if (activeCallModalOpen) {
+      interval = setInterval(() => {
+        setCallTimerSeconds((s) => s + 1);
+      }, 1000);
+    } else {
+      setCallTimerSeconds(0);
+    }
+    return () => clearInterval(interval);
+  }, [activeCallModalOpen]);
+
+  const handleEndCall = () => {
+    setActiveCallModalOpen(false);
+    if (activeConversation && activeContact) {
+      const mins = Math.floor(callTimerSeconds / 60);
+      const secs = callTimerSeconds % 60;
+      const durationStr = `${mins}m ${secs}s`;
+      const sysMsg: ChatMessage = {
+        id: `sys-call-${Date.now()}`,
+        sender: 'system',
+        type: 'system',
+        text: `Ligação telefônica para ${activeContact.name} (${activeContact.phone}) · Duração: ${durationStr}`,
+        timestamp: formatCurrentTime(),
+      };
+      appendMessage(sysMsg, false);
+      showToast(`Chamada encerrada. Duração: ${durationStr}`, 'success');
+    }
+    setCallTimerSeconds(0);
+  };
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -1031,6 +1068,33 @@ export const CaixaEntradaScreen: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleClaimConversation}
+                      className={`border px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                        activeConversation.assigneeId === activeUser.id
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'border-emerald-300 bg-[#DCFCE7] hover:bg-emerald-200 text-emerald-900'
+                      }`}
+                      title="Assumir esta conversa"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-700" />
+                      {activeConversation.assigneeId === activeUser.id ? 'Atendido por mim' : 'Assumir conversa'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCallModalOpen(true);
+                        if (activeContact?.phone) {
+                          window.open(`tel:${activeContact.phone}`, '_self');
+                        }
+                      }}
+                      className="border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900 px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1.5"
+                      title="Fazer ligação telefônica para o contato"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-sky-600" />
+                      Ligar
+                    </button>
                   <button
                     type="button"
                     onClick={() => setTransferOpen((v) => !v)}
@@ -1951,6 +2015,37 @@ export const CaixaEntradaScreen: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Chamada Ativa / Softphone */}
+      {activeCallModalOpen && activeContact && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 text-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center space-y-5 border border-slate-800 animate-in fade-in zoom-in-95 duration-150">
+            <div className="w-20 h-20 rounded-full bg-sky-600/30 border border-sky-400/50 flex items-center justify-center mx-auto text-sky-400 animate-pulse shadow-lg">
+              <Phone className="w-8 h-8" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">{activeContact.name}</h3>
+              <p className="text-sm text-slate-400 tabular-nums mt-0.5">{activeContact.phone}</p>
+              <div className="inline-block px-3 py-1 rounded-full bg-sky-950 border border-sky-800 text-sky-300 text-xs font-mono font-bold mt-3 tabular-nums">
+                Em chamada · {String(Math.floor(callTimerSeconds / 60)).padStart(2, '0')}:{String(callTimerSeconds % 60).padStart(2, '0')}
+              </div>
+            </div>
+            <div className="pt-2 flex items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={handleEndCall}
+                className="w-14 h-14 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-lg transition-transform active:scale-95"
+                title="Encerrar chamada"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              A duração da chamada será registrada automaticamente no histórico do chat ao encerrar.
+            </p>
           </div>
         </div>
       )}
