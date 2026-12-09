@@ -135,6 +135,8 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [passwordPromptUser, setPasswordPromptUser] = useState<any | null>(null);
+  const [switchPasswordInput, setSwitchPasswordInput] = useState('');
   const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -289,8 +291,10 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                     key={u.id}
                     type="button"
                     onClick={() => {
-                      setActiveUserId(u.id);
                       setUserMenuOpen(false);
+                      if (u.id === activeUser.id) return;
+                      setPasswordPromptUser(u);
+                      setSwitchPasswordInput('');
                     }}
                     className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs ${
                       u.id === activeUser.id ? 'bg-purple-50 text-[#6D28D9] font-semibold' : 'text-slate-700 hover:bg-slate-50'
@@ -640,6 +644,70 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
             </div>
           </div>
         )}
+      
+
+      {/* Password Prompt Modal for Switching Users */}
+      {passwordPromptUser && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4 border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#6D28D9]" />
+                Autenticação necessária
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPasswordPromptUser(null)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Digite a senha de <span className="font-semibold text-slate-900">{passwordPromptUser.name}</span> para trocar de atendente.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const expectedPass = passwordPromptUser.password || '123456';
+                if (switchPasswordInput === expectedPass) {
+                  setActiveUserId(passwordPromptUser.id);
+                  setPasswordPromptUser(null);
+                  setSwitchPasswordInput('');
+                } else {
+                  alert('Senha incorreta.');
+                }
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="password"
+                required
+                autoFocus
+                value={switchPasswordInput}
+                onChange={(e) => setSwitchPasswordInput(e.target.value)}
+                placeholder="Senha (ex: 123456)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/25 focus:border-[#6D28D9]"
+              />
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPasswordPromptUser(null)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold"
+                >
+                  Confirmar e Trocar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
