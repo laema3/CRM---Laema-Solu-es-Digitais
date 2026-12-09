@@ -165,14 +165,20 @@ function isValidTargetJid(jid: string): boolean {
   return /^\d{8,20}@(s\.whatsapp\.net|lid)$/.test(jid);
 }
 
+let lastOwnerPhone: string | null = null;
+
 function loadPersistedContacts(): void {
   try {
     if (!fs.existsSync(CONTACTS_FILE)) return;
     const raw = fs.readFileSync(CONTACTS_FILE, 'utf8');
     const parsed = JSON.parse(raw) as {
+      ownerPhone?: string | null;
       contacts?: SyncedWaContact[];
       lidToPn?: [string, string][];
     };
+    if (typeof parsed.ownerPhone === 'string' && parsed.ownerPhone.trim()) {
+      lastOwnerPhone = parsed.ownerPhone.trim();
+    }
     if (Array.isArray(parsed.lidToPn)) {
       for (const [lid, pn] of parsed.lidToPn) {
         if (/^\d+$/.test(lid) && /^\d+$/.test(pn)) {
@@ -300,6 +306,7 @@ function schedulePersistContacts(): void {
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       const payload = {
+        ownerPhone: lastOwnerPhone,
         contacts: Array.from(contactsStore.values()),
         lidToPn: Array.from(lidToPnMap.entries()).slice(-5000),
       };
@@ -725,11 +732,14 @@ function removeAuthDir(): void {
 
 function removeDataDir(): void {
   try {
-    if (fs.existsSync(DATA_DIR)) {
-      fs.rmSync(DATA_DIR, { recursive: true, force: true });
+    if (fs.existsSync(CONTACTS_FILE)) {
+      fs.rmSync(CONTACTS_FILE, { force: true });
+    }
+    if (fs.existsSync(FOLLOWUPS_FILE)) {
+      fs.rmSync(FOLLOWUPS_FILE, { force: true });
     }
   } catch (err) {
-    console.error('[Baileys] Failed to clean data directory:', err);
+    console.error('[Baileys] Failed to clean session data files:', err);
   }
 }
 
@@ -1060,7 +1070,21 @@ async function startBaileysSession(forceFresh = false): Promise<void> {
         state.lastError = null;
         state.lastSync = formatNowBr();
         if (socket.user?.id) {
-          state.phoneNumber = formatBrPhone(socket.user.id);
+          const connectedPhone = formatBrPhone(socket.user.id);
+          if (lastOwnerPhone && lastOwnerPhone !== connectedPhone) {
+            // Connected a different WhatsApp number — clear old number's contacts!
+            contactsStore.clear();
+            lidToPnMap.clear();
+            state.contactsCount = 0;
+            initialAppStateSynced = false;
+            try {
+              if (fs.existsSync(CONTACTS_FILE)) {
+                fs.rmSync(CONTACTS_FILE, { force: true });
+              }
+            } catch {}
+          }
+          lastOwnerPhone = connectedPhone;
+          state.phoneNumber = connectedPhone;
         }
         if (socket.user?.name) {
           state.pushName = socket.user.name;
@@ -1378,12 +1402,27 @@ async function bootstrap(): Promise<void> {
   app.post(
     '/api/whatsapp/sync-contacts',
     requireSameOriginClient,
-    async (_req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       if (!sock || state.status !== 'connected') {
         res
           .status(409)
           .json({ error: 'WhatsApp não está conectado no momento.' });
         return;
+      }
+
+      const resetFirst = Boolean(
+        (req.body as { resetFirst?: unknown } | undefined)?.resetFirst
+      );
+      if (resetFirst) {
+        contactsStore.clear();
+        lidToPnMap.clear();
+        state.contactsCount = 0;
+        initialAppStateSynced = false;
+        try {
+          if (fs.existsSync(CONTACTS_FILE)) {
+            fs.rmSync(CONTACTS_FILE, { force: true });
+          }
+        } catch {}
       }
 
       await triggerAppStateContactSync(sock, true);
@@ -1394,7 +1433,49 @@ async function bootstrap(): Promise<void> {
       const total = getSortedContactsList('', 5000).length;
       state.contactsCount = total;
       state.lastSync = formatNowBr();
+      schedulePersistContacts();
       res.json({ ok: true, contacts, total });
+    }
+  );
+
+  app.post(
+    '/api/whatsapp/clear-contacts',
+    requireSameOriginClient,
+    async (_req: Request, res: Response) => {
+      contactsStore.clear();
+      lidToPnMap.clear();
+      state.contactsCount = 0;
+      initialAppStateSynced = false;
+      try {
+        if (fs.existsSync(CONTACTS_FILE)) {
+          fs.rmSync(CONTACTS_FILE, { force: true });
+        }
+        if (fs.existsSync(WORKSPACE_FILE)) {
+          const rawWs = fs.readFileSync(WORKSPACE_FILE, 'utf8');
+          const parsedWs = JSON.parse(rawWs);
+          if (parsedWs && parsedWs.workspace) {
+            parsedWs.workspace.contacts = [];
+            parsedWs.workspace.contactsResetEpoch =
+              Math.max(Number(parsedWs.workspace.contactsResetEpoch) || 2, 2) + 1;
+            parsedWs.updatedAt = Date.now();
+            fs.writeFileSync(WORKSPACE_FILE, JSON.stringify(parsedWs), 'utf8');
+          }
+        }
+      } catch {}
+
+      if (sock && state.status === 'connected') {
+        await triggerAppStateContactSync(sock, true);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const contacts = getSortedContactsList('', 600);
+        const total = getSortedContactsList('', 5000).length;
+        state.contactsCount = total;
+        state.lastSync = formatNowBr();
+        schedulePersistContacts();
+        res.json({ ok: true, contacts, total, resynced: true });
+        return;
+      }
+
+      res.json({ ok: true, contacts: [], total: 0, resynced: false });
     }
   );
 

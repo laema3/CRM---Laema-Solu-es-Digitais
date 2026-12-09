@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { MessageSquare, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { MessageSquare, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { NICHE_META } from '../data/seedData';
 import { Contact } from '../types/crm';
@@ -12,6 +12,7 @@ export const ContatosScreen: React.FC = () => {
     updateActiveCompany,
     openConversationForContact,
     syncContactsFromWhatsApp,
+    clearAndResyncContacts,
     waContactsCount,
     showToast,
   } = useCrm();
@@ -21,6 +22,7 @@ export const ContatosScreen: React.FC = () => {
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [syncingWa, setSyncingWa] = useState(false);
+  const [clearingWa, setClearingWa] = useState(false);
 
   // New Contact Form
   const [name, setName] = useState('');
@@ -101,6 +103,32 @@ export const ContatosScreen: React.FC = () => {
     );
   };
 
+  const handleClearAndResyncContacts = async () => {
+    setClearingWa(true);
+    const result = await clearAndResyncContacts();
+    setClearingWa(false);
+    if (result.error) {
+      showToast(result.error, 'warning');
+      return;
+    }
+    if (result.resynced && result.total > 0) {
+      showToast(
+        `Contatos antigos apagados! ${result.total} contato(s) sincronizados do número oficial conectado.`,
+        'success'
+      );
+    } else if (result.resynced) {
+      showToast(
+        'Contatos antigos zerados! O número oficial está conectado e sincronizará os contatos automaticamente.',
+        'success'
+      );
+    } else {
+      showToast(
+        'Todos os contatos antigos foram zerados! Conecte o número oficial na aba Conexão WhatsApp para sincronizar.',
+        'success'
+      );
+    }
+  };
+
   return (
     <div className="p-4 lg:p-6 max-w-[1440px] mx-auto space-y-5">
       {/* Header */}
@@ -116,10 +144,23 @@ export const ContatosScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={clearingWa || syncingWa}
+            onClick={handleClearAndResyncContacts}
+            className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-[10px] border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-60 text-rose-700 text-sm font-medium whitespace-nowrap transition-colors"
+            title="Apagar todos os contatos antigos de teste e sincronizar apenas os contatos do número conectado agora"
+          >
+            <Trash2 className={`w-4 h-4 ${clearingWa ? 'animate-pulse' : ''}`} />
+            {clearingWa
+              ? 'Zerando e sincronizando...'
+              : 'Zerar e sincronizar número oficial'}
+          </button>
+
           {activeCompany.whatsapp.status === 'conectado' && (
             <button
               type="button"
-              disabled={syncingWa}
+              disabled={syncingWa || clearingWa}
               onClick={handleSyncWhatsAppContacts}
               className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-[10px] border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-800 text-sm font-medium whitespace-nowrap"
             >

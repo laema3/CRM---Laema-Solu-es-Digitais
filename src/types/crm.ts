@@ -445,4 +445,5 @@ export interface CompanyWorkspace {
     conversationId: string;
     timestamp: number;
   };
+  contactsResetEpoch?: number;
 }

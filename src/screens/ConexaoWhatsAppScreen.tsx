@@ -9,6 +9,7 @@ import {
   Send,
   Server,
   Smartphone,
+  Trash2,
   Users,
   WifiOff,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
     updateActiveCompany,
     setActiveSection,
     syncContactsFromWhatsApp,
+    clearAndResyncContacts,
     logAudit,
     showToast,
   } = useCrm();
@@ -163,6 +165,23 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
         ? `${res.total} contato(s) do WhatsApp sincronizado(s) na aba Contatos.`
         : 'Sincronização solicitada. Novos contatos aparecerão na aba Contatos.',
       res.total > 0 ? 'success' : 'info'
+    );
+  };
+
+  const handleClearAndResync = async () => {
+    setSyncingContacts(true);
+    const res = await clearAndResyncContacts();
+    setSyncingContacts(false);
+    if (res.error) {
+      showToast(res.error, 'warning');
+      return;
+    }
+    void pollStatus();
+    showToast(
+      res.resynced && res.total > 0
+        ? `Contatos antigos apagados! ${res.total} contato(s) sincronizados do número oficial.`
+        : 'Contatos antigos zerados com sucesso! Prontos para sincronizar o número oficial.',
+      'success'
     );
   };
 
@@ -494,16 +513,28 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
                 <Send className="w-4 h-4" />
                 {sendingTest ? 'Validando e enviando...' : 'Enviar mensagem de teste'}
               </button>
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={syncingContacts}
-                  onClick={handleSyncContacts}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingContacts ? 'animate-spin' : ''}`} />
-                  {syncingContacts ? 'Sincronizando agenda...' : 'Sincronizar agenda do WhatsApp'}
-                </button>
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={syncingContacts}
+                    onClick={handleSyncContacts}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingContacts ? 'animate-spin' : ''}`} />
+                    {syncingContacts ? 'Sincronizando...' : 'Sincronizar agenda'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncingContacts}
+                    onClick={handleClearAndResync}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-700 hover:text-rose-800 disabled:opacity-60"
+                    title="Apagar contatos do número anterior e puxar apenas do número oficial conectado"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Zerar contatos antigos e ressincronizar
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setActiveSection('contatos')}

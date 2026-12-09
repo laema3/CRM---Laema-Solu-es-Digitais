@@ -146,7 +146,7 @@ export async function getWhatsAppContacts(
   };
 }
 
-export async function syncWhatsAppContacts(): Promise<{
+export async function syncWhatsAppContacts(resetFirst = false): Promise<{
   ok: boolean;
   contacts: SyncedWaContact[];
   total: number;
@@ -155,7 +155,7 @@ export async function syncWhatsAppContacts(): Promise<{
   const res = await fetch('/api/whatsapp/sync-contacts', {
     method: 'POST',
     headers: POST_HEADERS,
-    body: JSON.stringify({}),
+    body: JSON.stringify({ resetFirst }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
@@ -175,6 +175,42 @@ export async function syncWhatsAppContacts(): Promise<{
     ok: true,
     contacts: Array.isArray(data.contacts) ? data.contacts : [],
     total: typeof data.total === 'number' ? data.total : 0,
+  };
+}
+
+export async function clearAndResyncWhatsAppContacts(): Promise<{
+  ok: boolean;
+  contacts: SyncedWaContact[];
+  total: number;
+  resynced: boolean;
+  error?: string;
+}> {
+  const res = await fetch('/api/whatsapp/clear-contacts', {
+    method: 'POST',
+    headers: POST_HEADERS,
+    body: JSON.stringify({}),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    contacts?: SyncedWaContact[];
+    total?: number;
+    resynced?: boolean;
+    error?: string;
+  };
+  if (!res.ok) {
+    return {
+      ok: false,
+      contacts: [],
+      total: 0,
+      resynced: false,
+      error: data.error || 'Não foi possível zerar os contatos.',
+    };
+  }
+  return {
+    ok: true,
+    contacts: Array.isArray(data.contacts) ? data.contacts : [],
+    total: typeof data.total === 'number' ? data.total : 0,
+    resynced: Boolean(data.resynced),
   };
 }
 

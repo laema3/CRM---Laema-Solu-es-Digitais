@@ -208,6 +208,7 @@ export const INITIAL_COMPANY: CompanyWorkspace = {
       { id: 'tag-urg', name: 'Urgente', color: '#EA580C' },
     ],
     contacts: [],
+    contactsResetEpoch: 2,
     conversations: [],
     chatbot: {
       trigger: 'sempre',

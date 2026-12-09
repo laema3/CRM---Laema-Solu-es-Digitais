@@ -58,6 +58,7 @@ import {
 } from '../utils/crmHelpers';
 import {
   cancelAutoFollowUp,
+  clearAndResyncWhatsAppContacts,
   getIncomingWhatsAppMessages,
   getScheduledFollowUps,
   getWhatsAppContacts,
@@ -207,6 +208,11 @@ interface CrmContextValue {
   syncContactsFromWhatsApp: (
     forceServerResync?: boolean
   ) => Promise<{ added: number; total: number; error?: string }>;
+  clearAndResyncContacts: () => Promise<{
+    total: number;
+    resynced: boolean;
+    error?: string;
+  }>;
   // Automated Follow-ups
   scheduleFollowUpOnServer: (
     item: FollowUpItem
@@ -289,12 +295,17 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     rawComp.name.includes('DedetiMax') ||
     rawComp.name.trim() === '';
 
+  const needsContactZeroing =
+    !rawComp.contactsResetEpoch || rawComp.contactsResetEpoch < 2;
+
   return {
     ...INITIAL_COMPANY,
     ...rawComp,
     name: isLegacyName ? INITIAL_COMPANY.name : rawComp.name!,
     sectors: baseSectors,
     users: normalizedUsers,
+    contacts: needsContactZeroing ? [] : (rawComp.contacts || []),
+    contactsResetEpoch: Math.max(rawComp.contactsResetEpoch || 0, 2),
     businessHours: rawComp.businessHours || INITIAL_COMPANY.businessHours,
   };
 }
@@ -411,8 +422,10 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const hadLegacyUsersInRemote =
       Array.isArray(remoteCompany.users) &&
       remoteCompany.users.some((u) => u && LEGACY_TEST_USER_IDS.has(u.id));
+    const hadOldPersonalContactsInRemote =
+      !remoteCompany.contactsResetEpoch || remoteCompany.contactsResetEpoch < 2;
 
-    isApplyingRemoteRef.current = !hadLegacyUsersInRemote;
+    isApplyingRemoteRef.current = !(hadLegacyUsersInRemote || hadOldPersonalContactsInRemote);
     setActiveCompany((prev) => {
       const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
       const localUsers = Array.isArray(prev.users) ? prev.users : [];
@@ -1474,6 +1487,48 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const clearAndResyncContacts = async (): Promise<{
+    total: number;
+    resynced: boolean;
+    error?: string;
+  }> => {
+    try {
+      const response = await clearAndResyncWhatsAppContacts();
+      setWaContactsCount(response.total);
+      lastAutoSyncedContactsCountRef.current = response.total;
+
+      setActiveCompany((comp) => {
+        const merged = mergeWhatsAppContactsIntoList(
+          [],
+          response.contacts,
+          comp.users[0]?.id || ''
+        );
+        return {
+          ...comp,
+          contacts: merged.contacts,
+          contactsResetEpoch: Math.max(comp.contactsResetEpoch || 2, 2) + 1,
+        };
+      });
+
+      return {
+        total: response.total,
+        resynced: response.resynced,
+        error: response.ok ? undefined : response.error,
+      };
+    } catch {
+      // Even if server call failed, clear local/cloud contacts
+      setActiveCompany((comp) => ({
+        ...comp,
+        contacts: [],
+        contactsResetEpoch: Math.max(comp.contactsResetEpoch || 2, 2) + 1,
+      }));
+      return {
+        total: 0,
+        resynced: false,
+      };
+    }
+  };
+
   const scheduleFollowUpOnServer = async (
     item: FollowUpItem
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -1710,6 +1765,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncActiveCompanyToCloud,
         waContactsCount,
         syncContactsFromWhatsApp,
+        clearAndResyncContacts,
         scheduleFollowUpOnServer,
         cancelFollowUpOnServer,
         sendFollowUpNow,
