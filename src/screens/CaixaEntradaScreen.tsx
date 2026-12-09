@@ -552,60 +552,74 @@ export const CaixaEntradaScreen: React.FC = () => {
     }
   };
 
-  const handleSendAttachment = (kind: 'image' | 'video' | 'audio' | 'pdf') => {
+  const handleRealFileSelected = (
+    kind: 'image' | 'video' | 'audio' | 'pdf',
+    file: File
+  ) => {
     if (!activeConversation) return;
-    const now = formatCurrentTime();
-    let msg: ChatMessage;
-    if (kind === 'image') {
-      msg = {
-        id: `msg-${Date.now()}`,
-        sender: 'agent',
-        senderName: activeUser.name,
-        type: 'image',
-        text: 'Foto de referência enviada para análise técnica.',
-        mediaUrl: KITCHEN_IMG_URL,
-        timestamp: now,
-        read: true,
-      };
-    } else if (kind === 'video') {
-      msg = {
-        id: `msg-${Date.now()}`,
-        sender: 'agent',
-        senderName: activeUser.name,
-        type: 'video',
-        text: 'Vídeo explicativo do procedimento.',
-        mediaUrl: SERVICE_VIDEO_THUMB_URL,
-        duration: '0:38',
-        timestamp: now,
-        read: true,
-      };
-    } else if (kind === 'audio') {
-      msg = {
-        id: `msg-${Date.now()}`,
-        sender: 'agent',
-        senderName: activeUser.name,
-        type: 'audio',
-        text: 'Áudio gravado',
-        duration: '0:19',
-        timestamp: now,
-        read: true,
-      };
-    } else {
-      msg = {
-        id: `msg-${Date.now()}`,
-        sender: 'agent',
-        senderName: activeUser.name,
-        type: 'pdf',
-        text: 'Proposta atualizada em PDF.',
-        fileName: `Proposta_${activeCompany.name.split(' ')[0]}_${Date.now().toString().slice(-3)}.pdf`,
-        fileSize: '312 KB',
-        timestamp: now,
-        read: true,
-      };
-    }
-    appendMessage(msg, false);
-    setAttachMenuOpen(false);
-    showToast('Anexo enviado na conversa.', 'success');
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const dataUrl = e.target?.result as string;
+      const now = formatCurrentTime();
+      let msg: ChatMessage;
+
+      if (kind === 'image') {
+        msg = {
+          id: `msg-${Date.now()}`,
+          sender: 'agent',
+          senderName: activeUser.name,
+          type: 'image',
+          text: file.name ? `[Imagem] ${file.name}` : 'Imagem enviada',
+          mediaUrl: dataUrl,
+          timestamp: now,
+          read: true,
+        };
+      } else if (kind === 'video') {
+        msg = {
+          id: `msg-${Date.now()}`,
+          sender: 'agent',
+          senderName: activeUser.name,
+          type: 'video',
+          text: file.name ? `[Vídeo] ${file.name}` : 'Vídeo enviado',
+          mediaUrl: dataUrl,
+          duration: '0:30',
+          timestamp: now,
+          read: true,
+        };
+      } else if (kind === 'audio') {
+        msg = {
+          id: `msg-${Date.now()}`,
+          sender: 'agent',
+          senderName: activeUser.name,
+          type: 'audio',
+          text: 'Áudio enviado',
+          mediaUrl: dataUrl,
+          duration: '0:15',
+          timestamp: now,
+          read: true,
+        };
+      } else {
+        msg = {
+          id: `msg-${Date.now()}`,
+          sender: 'agent',
+          senderName: activeUser.name,
+          type: 'pdf',
+          text: `[Arquivo] ${file.name}`,
+          mediaUrl: dataUrl,
+          fileName: file.name,
+          fileSize: `${Math.round(file.size / 1024)} KB`,
+          timestamp: now,
+          read: true,
+        };
+      }
+
+      appendMessage(msg, false);
+      showToast(`Arquivo "${file.name}" enviado com sucesso.`, 'success');
+    };
+    reader.onerror = () => {
+      showToast('Erro ao ler o arquivo selecionado.', 'warning');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleConfirmTransfer = (e: React.FormEvent) => {
@@ -1418,39 +1432,97 @@ export const CaixaEntradaScreen: React.FC = () => {
                       <Paperclip className="w-4 h-4" />
                     </button>
 
+                    {/* Hidden File Inputs */}
+                    <input
+                      id="file-input-image"
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleRealFileSelected('image', file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <input
+                      id="file-input-video"
+                      type="file"
+                      accept="video/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleRealFileSelected('video', file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <input
+                      id="file-input-audio"
+                      type="file"
+                      accept="audio/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleRealFileSelected('audio', file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <input
+                      id="file-input-pdf"
+                      type="file"
+                      accept=".pdf,.doc,.docx,.xls,.xlsx,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleRealFileSelected('pdf', file);
+                        e.target.value = '';
+                      }}
+                    />
+
                     {attachMenuOpen && (
-                      <div className="absolute bottom-full left-0 mb-2 w-44 bg-white border border-slate-200 rounded-[10px] shadow-lg py-1 z-30">
+                      <div className="absolute bottom-full left-0 mb-2 w-48 bg-white border border-slate-200 rounded-[10px] shadow-lg py-1 z-30">
                         <button
                           type="button"
-                          onClick={() => handleSendAttachment('image')}
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            document.getElementById('file-input-image')?.click();
+                          }}
                           className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                         >
                           <ImageIcon className="w-4 h-4 text-sky-600" />
-                          Enviar imagem
+                          Escolher imagem...
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleSendAttachment('video')}
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            document.getElementById('file-input-video')?.click();
+                          }}
                           className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                         >
                           <Film className="w-4 h-4 text-purple-600" />
-                          Enviar vídeo
+                          Escolher vídeo...
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleSendAttachment('audio')}
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            document.getElementById('file-input-audio')?.click();
+                          }}
                           className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                         >
                           <Mic className="w-4 h-4 text-emerald-600" />
-                          Enviar áudio
+                          Escolher áudio...
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleSendAttachment('pdf')}
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            document.getElementById('file-input-pdf')?.click();
+                          }}
                           className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                         >
                           <FileText className="w-4 h-4 text-red-600" />
-                          Documento PDF
+                          Escolher documento...
                         </button>
                       </div>
                     )}
