@@ -59,6 +59,43 @@ const CHANNEL_BADGE_META: Record<
   },
 };
 
+const getContactAvatarBg = (name: string): string => {
+  const map: Record<string, string> = {
+    'marcos pereira': '#059669',
+    'padaria pão dourado': '#B45309',
+    'ana ribeiro': '#2563EB',
+    'roberto alves': '#7C3AED',
+    'cond. jardim das flores': '#065F46',
+    'luiza martins': '#9D174D',
+  };
+  const key = name.trim().toLowerCase();
+  if (map[key]) return map[key];
+  const colors = ['#059669', '#B45309', '#2563EB', '#7C3AED', '#065F46', '#9D174D'];
+  let sum = 0;
+  for (let i = 0; i < name.length; i++) sum += name.charCodeAt(i);
+  return colors[sum % colors.length];
+};
+
+const getScreenshotTagBadgeClass = (tag: string): string => {
+  const lower = tag.toLowerCase();
+  if (lower.includes('orçamento') || lower.includes('orcamento')) {
+    return 'bg-[#FEF3C7] text-[#92400E]';
+  }
+  if (lower.includes('comercial')) {
+    return 'bg-[#EDE9FE] text-[#5B21B6]';
+  }
+  if (lower.includes('ativo') || lower.includes('concluido')) {
+    return 'bg-[#D1FAE5] text-[#065F46]';
+  }
+  if (lower.includes('inadimplente') || lower.includes('atrasado')) {
+    return 'bg-[#FFE4E6] text-[#9F1239]';
+  }
+  if (lower.includes('residencial')) {
+    return 'bg-[#E0F2FE] text-[#0369A1]';
+  }
+  return 'bg-slate-100 text-slate-700';
+};
+
 export const CaixaEntradaScreen: React.FC = () => {
   const {
     activeCompany,
@@ -624,23 +661,23 @@ export const CaixaEntradaScreen: React.FC = () => {
   );
 
   return (
-    <div className="h-[calc(100vh-62px)] flex bg-white overflow-hidden">
+    <div className="flex gap-5 h-[calc(100vh-140px)] min-h-[620px]">
       {/* COLUMN 1: Conversation List */}
       <section
         className={`${
           mobileView === 'list' ? 'flex' : 'hidden'
-        } md:flex flex-col w-full md:w-[310px] lg:w-[330px] shrink-0 border-r border-slate-200 bg-white`}
+        } md:flex flex-col w-full md:w-[310px] lg:w-[320px] shrink-0 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden`}
       >
-        <div className="p-3 border-b border-slate-100 space-y-2.5">
+        <div className="p-3.5 border-b border-slate-100/80 space-y-2">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar conversa, nome ou telefone..."
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-[#F4F6F8] border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+                placeholder="Buscar conversa"
+                className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
               />
             </div>
             <button
@@ -649,73 +686,19 @@ export const CaixaEntradaScreen: React.FC = () => {
                 setNewCallSectorId(activeCompany.sectors[0]?.id || '');
                 setCreateCallModalOpen(true);
               }}
-              className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 shadow-xs transition-colors shrink-0"
-              title="Criar chamada ou iniciar nova conversa"
+              className="px-2.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 shadow-2xs transition-colors shrink-0"
+              title="Criar chamada"
             >
               <Plus className="w-3.5 h-3.5" />
-              CRIAR CHAMADA
+              <span className="hidden sm:inline">Criar chamada</span>
             </button>
-          </div>
-
-          <div className="flex items-center gap-1 p-1 bg-[#F4F6F8] rounded-lg">
-            {(
-              [
-                ['todas', 'Todas'],
-                ['sem_resposta', 'Sem resposta'],
-                ['minhas', 'Minhas'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFilterTab(key)}
-                className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  filterTab === key
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Omnichannel Filter */}
-          <div className="flex items-center gap-1">
-            {(
-              [
-                ['todos', 'Todos'],
-                ['whatsapp', 'WhatsApp'],
-                ['instagram', 'Instagram'],
-                ['facebook', 'Facebook'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setChannelFilter(key)}
-                className={`flex-1 py-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap ${
-                  channelFilter === key
-                    ? key === 'instagram'
-                      ? 'bg-pink-50 border-pink-200 text-[#E1306C]'
-                      : key === 'facebook'
-                      ? 'bg-blue-50 border-blue-200 text-[#1877F2]'
-                      : key === 'whatsapp'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'bg-slate-900 border-slate-900 text-white'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+        <div className="flex-1 overflow-y-auto py-2 space-y-1">
           {filteredConversations.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-500">
-              Nenhuma conversa encontrada neste filtro.
+              Nenhuma conversa encontrada.
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -725,7 +708,6 @@ export const CaixaEntradaScreen: React.FC = () => {
               if (!contact) return null;
               const isSelected = activeConversation?.id === conv.id;
               const primaryTag = contact.tags[0];
-              const tagDef = activeCompany.tags.find((t) => t.name === primaryTag);
               const displayPhone = maskPhoneForRole(
                 contact.phone,
                 activeUser.role,
@@ -737,75 +719,55 @@ export const CaixaEntradaScreen: React.FC = () => {
                   key={conv.id}
                   type="button"
                   onClick={() => handleSelectConversation(conv.id)}
-                  className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition-colors ${
+                  className={`w-[calc(100%-16px)] mx-2 my-0.5 text-left p-3 rounded-xl transition-all flex items-start gap-3 ${
                     isSelected
-                      ? 'bg-emerald-50/70'
-                      : 'hover:bg-slate-50'
+                      ? 'bg-[#DCFCE7] shadow-2xs'
+                      : 'bg-transparent hover:bg-slate-50'
                   }`}
                 >
-                  <div className="w-10 h-10 rounded-full bg-slate-800 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                  <div
+                    className="w-10 h-10 rounded-full font-bold text-xs flex items-center justify-center text-white shrink-0 shadow-2xs"
+                    style={{ backgroundColor: getContactAvatarBg(contact.name) }}
+                  >
                     {getInitials(contact.name)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-900 truncate">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">
                         {contact.name}
                       </span>
-                      <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                      <span className="text-[11px] text-slate-400 tabular-nums shrink-0 font-medium ml-auto">
                         {conv.lastMessageTime}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                    <div className="text-xs text-slate-500 tabular-nums mt-0.5 leading-tight">
                       {displayPhone}
                     </div>
-                    <div className="flex items-center justify-between gap-2 mt-1">
-                      <p className="text-xs text-slate-600 truncate">
-                        {conv.lastMessage}
-                      </p>
-                      {conv.unreadCount > 0 && (
-                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
-                          {conv.unreadCount}
-                        </span>
-                      )}
+                    <div className="text-xs text-slate-600 truncate mt-1 leading-normal">
+                      {conv.lastMessage}
                     </div>
-                      <div className="flex items-center gap-1.5 mt-1.5 text-[11px] flex-wrap">
-                        {(() => {
-                          const ch: ChannelType =
-                            conv.channel || contact.channel || 'whatsapp';
-                          const meta = CHANNEL_BADGE_META[ch];
-                          return (
-                            <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${meta.className}`}
-                            >
-                              {meta.label}
-                            </span>
-                          );
-                        })()}
-                        {primaryTag && (
-                          <span
-                            className="font-medium"
-                            style={{ color: tagDef?.color || '#475569' }}
-                          >
-                            {primaryTag}
-                          </span>
-                        )}
-                        {conv.status === 'finalizada' && (
-                          <span className="text-slate-400">· Finalizada</span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </section>
+                    {primaryTag && (
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-block mt-1.5 ${getScreenshotTagBadgeClass(
+                          primaryTag
+                        )}`}
+                      >
+                        {primaryTag}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </section>
 
-        {/* COLUMN 2: Chat Thread (WhatsApp Web Style) */}
+        {/* COLUMN 2: Chat Thread matching screenshot */}
         <section
           className={`${
             mobileView === 'chat' ? 'flex' : 'hidden'
-          } md:flex flex-col flex-1 min-w-0 bg-[#EFEAE2]`}
+          } md:flex flex-col flex-1 min-w-0 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden`}
         >
           {!activeConversation || !activeContact ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500">
@@ -815,8 +777,8 @@ export const CaixaEntradaScreen: React.FC = () => {
             </div>
           ) : (
             <>
-              {/* Chat Header */}
-              <div className="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3 shrink-0">
+              {/* Chat Header matching Screenshot */}
+              <div className="bg-white border-b border-slate-100 px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
@@ -826,92 +788,47 @@ export const CaixaEntradaScreen: React.FC = () => {
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
-                  <div className="w-9 h-9 rounded-full bg-slate-800 text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                    {getInitials(activeContact.name)}
-                  </div>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-bold text-slate-900 truncate">
-                        {activeContact.name}
-                      </h2>
-                      {(() => {
-                        const ch: ChannelType =
-                          activeConversation.channel ||
-                          activeContact.channel ||
-                          'whatsapp';
-                        const meta = CHANNEL_BADGE_META[ch];
-                        return (
-                          <span
-                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${meta.className}`}
-                          >
-                            {meta.label}
-                          </span>
-                        );
-                      })()}
-                      {activeContact.optedOut && (
-                        <span className="text-[11px] font-semibold text-red-700 bg-red-50 px-1.5 py-0.5 rounded">
-                          Opt-out LGPD
-                        </span>
-                      )}
-                    </div>
-                  <div className="text-xs text-slate-500 flex items-center gap-1.5 truncate tabular-nums">
-                    <span>
-                      {maskPhoneForRole(
+                    <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                      {activeContact.name} · {maskPhoneForRole(
                         activeContact.phone,
                         activeUser.role,
                         activeCompany.settings.lgpdMaskPhone
                       )}
-                    </span>
-                    <span>·</span>
-                    <span
-                      className="font-medium"
-                      style={{ color: activeSector?.color || '#475569' }}
-                    >
-                      Setor {activeSector?.name || 'Geral'}
-                    </span>
+                    </h2>
+                    <div className="text-xs text-slate-500 truncate mt-0.5">
+                      Setor {activeSector?.name || 'Comercial'}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setTransferOpen((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                    transferOpen
-                      ? 'bg-amber-50 border-amber-300 text-amber-900'
-                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Transferir conversa</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleToggleFinish}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                    activeConversation.status === 'finalizada'
-                      ? 'bg-slate-800 text-white hover:bg-slate-700'
-                      : 'bg-[#6D28D9] text-white hover:bg-[#5B21B6]'
-                  }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTransferOpen((v) => !v)}
+                    className="border border-amber-300 bg-[#FFFBEB] hover:bg-amber-100/70 text-amber-900 px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap"
+                  >
+                    Transferir conversa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleFinish}
+                    className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap"
+                  >
                     {activeConversation.status === 'finalizada'
                       ? 'Reabrir'
                       : 'Finalizar'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowMobileDetails((v) => !v)}
-                  className="xl:hidden p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-                  aria-label="Dados do contato"
-                >
-                  <Info className="w-4 h-4" />
-                </button>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileDetails((v) => !v)}
+                    className="xl:hidden p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                    aria-label="Dados do contato"
+                  >
+                    <Info className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            </div>
 
             {/* Yellow Transfer Banner */}
             {transferOpen && (
@@ -984,8 +901,8 @@ export const CaixaEntradaScreen: React.FC = () => {
               </form>
             )}
 
-            {/* Messages Feed (WhatsApp Beige Canvas) */}
-            <div className="flex-1 overflow-y-auto whatsapp-canvas px-4 py-4 space-y-2.5">
+            {/* Messages Feed (Soft warm background matching screenshot) */}
+            <div className="flex-1 overflow-y-auto bg-[#FAF8F5] px-5 py-4 space-y-3">
               {activeConversation.messages.map((msg) => {
                 if (msg.sender === 'system') {
                   return (
@@ -1006,64 +923,53 @@ export const CaixaEntradaScreen: React.FC = () => {
                     className={`flex ${isAgent ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[82%] sm:max-w-[70%] rounded-[12px] px-3 py-2 shadow-xs border ${
+                      className={`max-w-[85%] sm:max-w-[72%] rounded-2xl p-4 shadow-xs transition-all ${
                         isAgent
-                          ? 'bg-[#D9FDD3] border-[#c5f0be] text-slate-900 rounded-tr-xs'
-                          : 'bg-white border-slate-200/70 text-slate-900 rounded-tl-xs'
+                          ? 'bg-[#DCFCE7] text-slate-900'
+                          : 'bg-white border border-slate-100/90 text-slate-900'
                       }`}
                     >
-                      {isAgent && msg.senderName && (
-                        <div className="text-[11px] font-semibold text-emerald-800 mb-0.5">
-                          {msg.senderName}
+                      {/* IMAGE MESSAGE */}
+                      {msg.type === 'image' && (
+                        <div className="mb-2">
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImage(msg.mediaUrl || null)}
+                            className="bg-[#FEF08A] rounded-xl p-8 flex flex-col items-center justify-center text-amber-900 hover:bg-amber-200/70 transition-colors w-72 max-w-full cursor-pointer border border-amber-300/40 text-center"
+                          >
+                            <ImageIcon className="w-8 h-8 text-amber-800 mb-2" />
+                            <span className="text-xs font-semibold">
+                              {msg.fileName || 'foto_armario.jpg'}
+                            </span>
+                          </button>
                         </div>
                       )}
 
-                      {/* IMAGE MESSAGE */}
-                      {msg.type === 'image' && msg.mediaUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setLightboxImage(msg.mediaUrl || null)}
-                          className="block mb-1.5 rounded-lg overflow-hidden border border-black/10 group relative"
-                        >
-                          <img
-                            src={msg.mediaUrl}
-                            alt="Foto enviada no WhatsApp"
-                            referrerPolicy="no-referrer"
-                            className="w-64 max-w-full h-44 object-cover group-hover:opacity-95 transition-opacity"
-                          />
-                        </button>
-                      )}
-
                       {/* VIDEO MESSAGE */}
-                      {msg.type === 'video' && msg.mediaUrl && (
-                        <div className="mb-1.5 rounded-lg overflow-hidden border border-black/10 relative w-64 max-w-full">
-                          <img
-                            src={msg.mediaUrl}
-                            alt="Miniatura do vídeo"
-                            referrerPolicy="no-referrer"
-                            className={`w-full h-36 object-cover transition-transform duration-300 ${
-                              isPlaying ? 'scale-105 brightness-90' : ''
-                            }`}
-                          />
-                          <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPlayingMediaId(isPlaying ? null : msg.id)
-                              }
-                              className="w-11 h-11 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black/85 transition-colors"
-                              aria-label={isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo'}
-                            >
-                              {isPlaying ? (
-                                <Pause className="w-5 h-5" />
-                              ) : (
-                                <Play className="w-5 h-5 ml-0.5" />
-                              )}
-                            </button>
-                          </div>
-                          <div className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-medium tabular-nums flex items-center gap-1">
-                            <Film className="w-3 h-3" />
-                            {isPlaying ? 'Reproduzindo...' : msg.duration || '0:38'}
+                      {msg.type === 'video' && (
+                        <div className="mb-2">
+                          <div
+                            onClick={() => setPlayingMediaId(isPlaying ? null : msg.id)}
+                            className="bg-[#1E293B] rounded-xl text-white p-4 relative w-72 max-w-full h-44 flex flex-col justify-between overflow-hidden shadow-xs cursor-pointer group"
+                          >
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <div className="w-12 h-12 rounded-full bg-white text-slate-900 flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
+                                {isPlaying ? (
+                                  <Pause className="w-5 h-5 fill-slate-900 text-slate-900" />
+                                ) : (
+                                  <Play className="w-5 h-5 ml-0.5 fill-slate-900 text-slate-900" />
+                                )}
+                              </div>
+                            </div>
+                            <div className="z-10" />
+                            <div className="z-10 flex items-center justify-between text-xs text-slate-300">
+                              <span className="font-medium truncate">
+                                {msg.fileName || 'video_cozinha.mp4'}
+                              </span>
+                              <span className="tabular-nums font-semibold shrink-0">
+                                {msg.duration || '0:24'}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -1076,7 +982,7 @@ export const CaixaEntradaScreen: React.FC = () => {
                             onClick={() =>
                               setPlayingMediaId(isPlaying ? null : msg.id)
                             }
-                            className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 hover:bg-emerald-700"
+                            className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 hover:bg-emerald-700 shadow-2xs"
                             aria-label={isPlaying ? 'Pausar áudio' : 'Ouvir áudio'}
                           >
                             {isPlaying ? (
@@ -1111,50 +1017,25 @@ export const CaixaEntradaScreen: React.FC = () => {
 
                       {/* PDF DOCUMENT */}
                       {msg.type === 'pdf' && (
-                        <div className="mb-1.5 flex items-center gap-2.5 p-2.5 rounded-lg bg-black/5 border border-black/10">
-                          <div className="w-9 h-9 rounded-lg bg-red-600 text-white flex items-center justify-center shrink-0">
-                            <FileText className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-slate-900 truncate">
-                              {msg.fileName || 'Documento.pdf'}
-                            </div>
-                            <div className="text-[11px] text-slate-500 tabular-nums">
-                              PDF · {msg.fileSize || '248 KB'}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              downloadFile(
-                                `Documento CRM Laema: ${msg.fileName}\nCliente: ${activeContact.name}\nEmpresa: ${activeCompany.name}`,
-                                (msg.fileName || 'documento.pdf').replace('.pdf', '.txt'),
-                                'text/plain;charset=utf-8'
-                              );
-                              showToast(`Download iniciado: ${msg.fileName}`, 'info');
-                            }}
-                            className="p-1.5 rounded-lg hover:bg-black/10 text-slate-700"
-                            title="Baixar arquivo"
-                          >
-                            <Download className="w-4 h-4" />
-                          </button>
+                        <div className="mb-2 inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/70 border border-emerald-200/80 shadow-2xs">
+                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px] uppercase tracking-wider">
+                            PDF
+                          </span>
+                          <span className="text-xs font-semibold text-slate-800 truncate">
+                            {msg.fileName || 'orcamento_cupim.pdf'}
+                          </span>
                         </div>
                       )}
 
-                      {msg.text && msg.type !== 'audio' && (
+                      {/* Message text */}
+                      {msg.text && (
                         <p className="text-[13px] leading-relaxed whitespace-pre-wrap">
                           {msg.text}
                         </p>
                       )}
 
-                      <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-slate-500 tabular-nums">
-                        <span>{msg.timestamp}</span>
-                        {isAgent &&
-                          (msg.read ? (
-                            <CheckCheck className="w-3.5 h-3.5 text-sky-600" />
-                          ) : (
-                            <Check className="w-3.5 h-3.5 text-slate-400" />
-                          ))}
+                      <div className="text-[10px] text-slate-400 text-right mt-1.5 tabular-nums font-medium">
+                        {msg.timestamp}
                       </div>
                     </div>
                   </div>
@@ -1281,193 +1162,164 @@ export const CaixaEntradaScreen: React.FC = () => {
         )}
       </section>
 
-      {/* COLUMN 3: Contact Details Sidebar */}
+      {/* COLUMN 3: Contact Details Sidebar matching Screenshot */}
       {activeContact && activeConversation && (
         <aside
           className={`${
             showMobileDetails
-              ? 'fixed inset-y-0 right-0 z-40 w-[320px] shadow-2xl flex'
-              : 'hidden xl:flex w-[310px]'
-          } flex-col shrink-0 border-l border-slate-200 bg-white overflow-y-auto`}
+              ? 'fixed inset-y-4 right-4 z-50 w-[320px] max-w-[90vw] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col p-5 overflow-y-auto space-y-4'
+              : 'hidden xl:flex flex-col w-[300px] lg:w-[320px] shrink-0 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 overflow-y-auto space-y-4'
+          }`}
         >
-          <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="font-display font-bold text-sm text-slate-900">
+          {/* Header */}
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-base text-slate-900 tracking-tight">
               Dados do contato
             </h3>
-            <button
-              type="button"
-              onClick={() => setShowMobileDetails(false)}
-              className="xl:hidden p-1 text-slate-400 hover:text-slate-700"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {showMobileDetails && (
+              <button
+                type="button"
+                onClick={() => setShowMobileDetails(false)}
+                className="xl:hidden p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
-          <div className="p-4 space-y-5 text-xs">
-            {/* Contact Profile */}
-            <div className="space-y-2.5">
-              <div>
-                <div className="text-[11px] text-slate-400">Nome</div>
-                <div className="font-semibold text-slate-900 text-sm">
-                  {activeContact.name}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">Celular</div>
-                <div className="font-medium text-slate-800 tabular-nums">
-                  {maskPhoneForRole(
-                    activeContact.phone,
-                    activeUser.role,
-                    activeCompany.settings.lgpdMaskPhone
-                  )}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">Endereço da visita</div>
-                <div className="text-slate-700">{activeContact.address}</div>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 pt-1 border-t border-slate-100">
-                <div>
-                  <div className="text-[11px] text-slate-400">
-                    {nicheMeta.propertyLabel}
-                  </div>
-                  <div className="font-medium text-slate-800">
-                    {activeContact.propertyType}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-slate-400">
-                    {nicheMeta.fieldLabel}
-                  </div>
-                  <div className="font-medium text-slate-800">
-                    {activeContact.nicheValue}
-                  </div>
-                </div>
-              </div>
+          {/* Contact Fields matching screenshot */}
+          <div className="space-y-2 text-xs leading-relaxed text-slate-700">
+            <div>
+              <span className="text-slate-600">Nome: </span>
+              <span className="font-bold text-slate-900">{activeContact.name}</span>
             </div>
-
-            {/* Tags */}
-            <div className="pt-3 border-t border-slate-100">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold text-slate-500">
-                  Etiquetas
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setTagPickerOpen((v) => !v)}
-                  className="text-[11px] font-medium text-[#6D28D9] hover:underline inline-flex items-center gap-0.5"
-                >
-                  <Plus className="w-3 h-3" />
-                  Gerenciar
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {activeContact.tags.length === 0 ? (
-                  <span className="text-slate-400">Sem etiquetas</span>
-                ) : (
-                  activeContact.tags.map((tagName) => {
-                    const def = activeCompany.tags.find((t) => t.name === tagName);
-                    return (
-                      <span
-                        key={tagName}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border"
-                        style={{
-                          color: def?.color || '#475569',
-                          borderColor: `${def?.color || '#94A3B8'}40`,
-                          backgroundColor: `${def?.color || '#94A3B8'}12`,
-                        }}
-                      >
-                        <Tag className="w-2.5 h-2.5" />
-                        {tagName}
-                      </span>
-                    );
-                  })
+            <div>
+              <span className="text-slate-600">Celular: </span>
+              <span className="font-semibold text-slate-900 tabular-nums">
+                {maskPhoneForRole(
+                  activeContact.phone,
+                  activeUser.role,
+                  activeCompany.settings.lgpdMaskPhone
                 )}
-              </div>
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-600">Endereço da visita: </span>
+              <span className="text-slate-900 font-medium">{activeContact.address}</span>
+            </div>
+            <div>
+              <span className="text-slate-600">Tipo de imóvel: </span>
+              <span className="text-slate-900 font-medium">
+                {activeContact.propertyType || 'Casa'}
+              </span>
+            </div>
+          </div>
 
-              {tagPickerOpen && (
-                <div className="mt-2 p-2 rounded-lg bg-[#F4F6F8] border border-slate-200 space-y-1">
-                  {activeCompany.tags.map((t) => {
-                    const checked = activeContact.tags.includes(t.name);
-                    return (
-                      <label
-                        key={t.id}
-                        className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer py-0.5"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => handleToggleTag(t.name)}
-                          className="rounded border-slate-300 text-[#6D28D9]"
-                        />
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: t.color }}
-                        />
-                        <span>{t.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
+          {/* Etiquetas */}
+          <div className="pt-1">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-slate-600">Etiquetas</span>
+              <button
+                type="button"
+                onClick={() => setTagPickerOpen((v) => !v)}
+                className="text-[11px] font-medium text-[#6D28D9] hover:underline inline-flex items-center gap-0.5"
+              >
+                <Plus className="w-3 h-3" />
+                Editar
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {activeContact.tags.length === 0 ? (
+                <span className="text-xs text-slate-400">Sem etiquetas</span>
+              ) : (
+                activeContact.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold shadow-2xs ${getScreenshotTagBadgeClass(
+                      tag
+                    )}`}
+                  >
+                    {tag}
+                  </span>
+                ))
               )}
             </div>
 
-            {/* Sector & Assignee */}
-            <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-3">
-              <div>
-                <div className="text-[11px] text-slate-400">Setor</div>
-                <div
-                  className="font-semibold mt-0.5"
-                  style={{ color: activeSector?.color || '#334155' }}
-                >
-                  {activeSector?.name || 'Geral'}
-                </div>
+            {tagPickerOpen && (
+              <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                {activeCompany.tags.map((t) => {
+                  const checked = activeContact.tags.includes(t.name);
+                  return (
+                    <label
+                      key={t.id}
+                      className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer py-0.5"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => handleToggleTag(t.name)}
+                        className="rounded border-slate-300 text-[#6D28D9] focus:ring-[#6D28D9]"
+                      />
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: t.color }}
+                      />
+                      <span>{t.name}</span>
+                    </label>
+                  );
+                })}
               </div>
-              <div>
-                <div className="text-[11px] text-slate-400">Responsável</div>
-                <div className="font-medium text-slate-800 mt-0.5 truncate">
-                  {activeAssignee?.name || 'Fila do setor'}
-                </div>
-              </div>
-            </div>
+            )}
+          </div>
 
-            {/* Internal Notes */}
-            <div className="pt-3 border-t border-slate-100">
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1.5">
-                Anotações internas
-              </label>
-              <textarea
-                rows={3}
-                value={notesDraft}
-                onChange={(e) => setNotesDraft(e.target.value)}
-                placeholder="Observações visíveis apenas para a equipe..."
-                className="w-full rounded-lg border border-slate-200 bg-[#F4F6F8] focus:bg-white p-2.5 text-xs text-slate-800 focus:outline-none focus:border-[#6D28D9]"
-              />
+          {/* Setor e responsável */}
+          <div className="pt-1">
+            <div className="text-xs font-semibold text-slate-600 mb-1">
+              Setor e responsável
+            </div>
+            <div className="text-xs font-bold text-slate-900">
+              {activeSector?.name || 'Comercial'} · {activeAssignee?.name || 'Juliana Souza'}
+            </div>
+          </div>
+
+          {/* Anotações internas */}
+          <div className="pt-1">
+            <div className="text-xs font-semibold text-slate-600 mb-1.5">
+              Anotações internas
+            </div>
+            <textarea
+              rows={3}
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              onBlur={handleSaveNotes}
+              placeholder="Observações visíveis apenas para a equipe..."
+              className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#6D28D9] resize-none shadow-2xs"
+            />
+            {notesDraft !== (activeContact.notes || '') && (
               <button
                 type="button"
                 onClick={handleSaveNotes}
-                className="mt-1.5 w-full py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors"
+                className="mt-1 text-[11px] font-semibold text-[#6D28D9] hover:underline"
               >
                 Salvar anotações
               </button>
-            </div>
+            )}
+          </div>
 
-            {/* Schedule Follow-up CTA */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setFuDate(getLocalIsoDate());
-                  setFuTime(getTimeWithOffset(5));
-                  setFuAutoSend(true);
-                  setFollowupModalOpen(true);
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-[10px] bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold transition-colors"
-              >
-                <CalendarClock className="w-4 h-4" />
-                Agendar follow-up
-              </button>
-            </div>
+          {/* CTA Agendar Follow-up */}
+          <div className="pt-2 mt-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setFuDate(getLocalIsoDate());
+                setFuTime(getTimeWithOffset(5));
+                setFuAutoSend(true);
+                setFollowupModalOpen(true);
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold transition-colors shadow-2xs text-center cursor-pointer"
+            >
+              Agendar follow-up
+            </button>
           </div>
         </aside>
       )}

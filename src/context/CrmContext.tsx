@@ -223,7 +223,7 @@ function loadInitialState(): {
   notifications: NotificationItem[];
 } {
   try {
-    const CLEAN_KEY = 'laema_clean_v3';
+    const CLEAN_KEY = 'laema_clean_v5';
     if (!localStorage.getItem(CLEAN_KEY)) {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.setItem(CLEAN_KEY, 'true');
