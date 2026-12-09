@@ -421,4 +421,12 @@ export interface CompanyWorkspace {
   invites: PendingInvite[];
   auditLogs: AuditLogItem[];
   dailyAttendances: { day: string; total: number }[];
+  pendingTransferAlert?: {
+    userId: string;
+    contactName: string;
+    sectorName: string;
+    fromUser: string;
+    conversationId: string;
+    timestamp: number;
+  };
 }

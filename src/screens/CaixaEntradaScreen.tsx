@@ -608,8 +608,32 @@ export const CaixaEntradaScreen: React.FC = () => {
       timestamp: formatCurrentTime(),
     };
 
+    const clientNoticeText = `Olá ${activeContact.name.split(' ')[0]}! Seu atendimento foi transferido para o departamento *${
+      targetSector?.name || 'Atendimento'
+    }* e agora será acompanhado por *${agentLabel}*. Um momento que já vamos falar com você!`;
+
+    const clientNoticeMsg: ChatMessage = {
+      id: `msg-${Date.now()}`,
+      sender: 'agent',
+      senderName: activeUser.name,
+      type: 'text',
+      text: clientNoticeText,
+      timestamp: formatCurrentTime(),
+      read: true,
+    };
+
     updateActiveCompany((comp) => ({
       ...comp,
+      pendingTransferAlert: transferAssigneeId
+        ? {
+            userId: transferAssigneeId,
+            contactName: activeContact.name,
+            sectorName: targetSector?.name || 'Setor',
+            fromUser: activeUser.name,
+            conversationId: activeConversation.id,
+            timestamp: Date.now(),
+          }
+        : comp.pendingTransferAlert,
       conversations: comp.conversations.map((c) =>
         c.id === activeConversation.id
           ? {
@@ -617,11 +641,14 @@ export const CaixaEntradaScreen: React.FC = () => {
               sectorId: transferSectorId,
               assigneeId: transferAssigneeId,
               transfersCount: c.transfersCount + 1,
-              messages: [...c.messages, sysMsg],
+              messages: [...c.messages, sysMsg, clientNoticeMsg],
             }
           : c
       ),
     }));
+
+    // Dispatch real WhatsApp message to client if connected
+    void sendWhatsAppMessage(activeContact.phone, clientNoticeText);
 
     addNotification({
       type: 'transferencia',
@@ -639,7 +666,7 @@ export const CaixaEntradaScreen: React.FC = () => {
     );
     setTransferNote('');
     setTransferOpen(false);
-    showToast(`Conversa transferida para ${targetSector?.name}.`, 'success');
+    showToast(`Conversa transferida para ${targetSector?.name} (${agentLabel}).`, 'success');
   };
 
   const handleToggleFinish = () => {
@@ -683,6 +710,38 @@ export const CaixaEntradaScreen: React.FC = () => {
       ),
     }));
     showToast('Anotações internas salvas.', 'success');
+  };
+
+  const handleClaimConversation = () => {
+    if (!activeConversation || !activeContact) return;
+    if (activeConversation.assigneeId === activeUser.id) {
+      showToast('Você já é o responsável por esta conversa.', 'info');
+      return;
+    }
+
+    const sysMsg: ChatMessage = {
+      id: `sys-${Date.now()}`,
+      sender: 'system',
+      type: 'system',
+      text: `Atendimento assumido por ${activeUser.name}.`,
+      timestamp: formatCurrentTime(),
+    };
+
+    updateActiveCompany((comp) => ({
+      ...comp,
+      conversations: comp.conversations.map((c) =>
+        c.id === activeConversation.id
+          ? {
+              ...c,
+              assigneeId: activeUser.id,
+              messages: [...c.messages, sysMsg],
+            }
+          : c
+      ),
+    }));
+
+    logAudit(`Assumiu atendimento de ${activeContact.name}`, activeContact.name);
+    showToast(`Você assumiu a conversa com ${activeContact.name}.`, 'success');
   };
 
   const handleToggleTag = (tagName: string) => {
@@ -1283,73 +1342,101 @@ export const CaixaEntradaScreen: React.FC = () => {
                 ))}
               </div>
 
-              {/* Message Form */}
-              <form onSubmit={handleSendMessage} className="flex items-center gap-2">
-                <div className="relative">
+              {/* Assumir conversa banner / button if assigned to another user */}
+              {activeConversation && activeConversation.assigneeId && activeConversation.assigneeId !== activeUser.id ? (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-between gap-3 text-xs text-amber-900">
+                  <div>
+                    <span className="font-semibold">Conversa em atendimento por:</span>{' '}
+                    <span className="font-bold underline">
+                      {activeCompany.users.find((u) => u.id === activeConversation.assigneeId)?.name || 'Outro atendente'}
+                    </span>
+                    <p className="text-[11px] text-amber-800/90 mt-0.5">
+                      Somente o responsável atual pode responder ou você pode assumir este atendimento.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setAttachMenuOpen((v) => !v)}
-                    className="p-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-                    aria-label="Anexar arquivo"
-                    title="Anexar imagem, vídeo, áudio ou PDF"
+                    onClick={handleClaimConversation}
+                    className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-2xs whitespace-nowrap shrink-0 transition-colors"
                   >
-                    <Paperclip className="w-4 h-4" />
+                    Assumir conversa
                   </button>
-
-                  {attachMenuOpen && (
-                    <div className="absolute bottom-full left-0 mb-2 w-44 bg-white border border-slate-200 rounded-[10px] shadow-lg py-1 z-30">
-                      <button
-                        type="button"
-                        onClick={() => handleSendAttachment('image')}
-                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                      >
-                        <ImageIcon className="w-4 h-4 text-sky-600" />
-                        Enviar imagem
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSendAttachment('video')}
-                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                      >
-                        <Film className="w-4 h-4 text-purple-600" />
-                        Enviar vídeo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSendAttachment('audio')}
-                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                      >
-                        <Mic className="w-4 h-4 text-emerald-600" />
-                        Enviar áudio
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSendAttachment('pdf')}
-                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                      >
-                        <FileText className="w-4 h-4 text-red-600" />
-                        Documento PDF
-                      </button>
-                    </div>
-                  )}
                 </div>
+              ) : null}
 
-                <input
-                  type="text"
-                  value={messageInput}
-                  onChange={(e) => setMessageInput(e.target.value)}
-                  placeholder="Digite uma mensagem ou / para respostas rápidas..."
-                  className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/25 focus:border-[#6D28D9]"
-                />
+              {/* Message Form (Disabled if owned by another user) */}
+              {activeConversation && activeConversation.assigneeId && activeConversation.assigneeId !== activeUser.id ? (
+                <div className="p-3 bg-slate-100 rounded-lg text-center text-xs text-slate-500 font-medium">
+                  Clique em &ldquo;Assumir conversa&rdquo; acima para poder enviar mensagens para este cliente.
+                </div>
+              ) : (
+                <form onSubmit={handleSendMessage} className="flex items-center gap-2">
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setAttachMenuOpen((v) => !v)}
+                      className="p-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
+                      aria-label="Anexar arquivo"
+                      title="Anexar imagem, vídeo, áudio ou PDF"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </button>
 
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium transition-colors shrink-0"
-                >
-                  <Send className="w-4 h-4" />
-                  <span className="hidden sm:inline">Enviar</span>
-                </button>
-              </form>
+                    {attachMenuOpen && (
+                      <div className="absolute bottom-full left-0 mb-2 w-44 bg-white border border-slate-200 rounded-[10px] shadow-lg py-1 z-30">
+                        <button
+                          type="button"
+                          onClick={() => handleSendAttachment('image')}
+                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                        >
+                          <ImageIcon className="w-4 h-4 text-sky-600" />
+                          Enviar imagem
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSendAttachment('video')}
+                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                        >
+                          <Film className="w-4 h-4 text-purple-600" />
+                          Enviar vídeo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSendAttachment('audio')}
+                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                        >
+                          <Mic className="w-4 h-4 text-emerald-600" />
+                          Enviar áudio
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSendAttachment('pdf')}
+                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                        >
+                          <FileText className="w-4 h-4 text-red-600" />
+                          Documento PDF
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={messageInput}
+                    onChange={(e) => setMessageInput(e.target.value)}
+                    placeholder="Digite uma mensagem ou / para respostas rápidas..."
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/25 focus:border-[#6D28D9]"
+                  />
+
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium transition-colors shrink-0"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span className="hidden sm:inline">Enviar</span>
+                  </button>
+                </form>
+              )}
             </div>
           </>
         )}
