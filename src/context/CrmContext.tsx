@@ -15,6 +15,7 @@ import {
 import {
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -323,6 +324,45 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [waContactsCount, setWaContactsCount] = useState<number>(0);
   const [metaStatus, setMetaStatus] = useState<MetaStatusResponse | null>(null);
+
+  // Real-time multi-computer sync via Firestore (companies/dedetimax)
+  useEffect(() => {
+    const compRef = doc(db, 'companies', 'dedetimax');
+    const unsub = onSnapshot(
+      compRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as any;
+          if (data.companyWorkspace) {
+            try {
+              const remoteCompany = JSON.parse(data.companyWorkspace);
+              setActiveCompany((prev) => ({
+                ...INITIAL_COMPANY,
+                ...remoteCompany,
+              }));
+            } catch {}
+          }
+        }
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const compRef = doc(db, 'companies', 'dedetimax');
+      setDoc(
+        compRef,
+        {
+          companyWorkspace: JSON.stringify(activeCompany),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [activeCompany]);
 
   const activeUser = useMemo(() => {
     return (
