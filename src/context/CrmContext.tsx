@@ -1177,12 +1177,11 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setCloudSyncStatus('syncing');
     const compId = `${firebaseUser.uid.slice(0, 8)}_${activeCompany.id}`;
-    const companyPath = `companies/${compId}`;
     try {
       const companyRef = doc(db, 'companies', compId);
-      const existingSnap = await getDoc(companyRef);
-      if (!existingSnap.exists()) {
-        await setDoc(companyRef, {
+      await setDoc(
+        companyRef,
+        {
           ownerId: firebaseUser.uid,
           name: activeCompany.name.slice(0, 140),
           cnpj: activeCompany.cnpj.slice(0, 24),
@@ -1191,123 +1190,80 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           status: 'ativa',
           whatsappStatus: activeCompany.whatsapp.status,
           whatsappNumber: activeCompany.whatsapp.number.slice(0, 32),
-          nextBillingDate: 'Individual',
           usersCount: activeCompany.users.length,
-          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
-      } else {
-        await updateDoc(companyRef, {
-          name: activeCompany.name.slice(0, 140),
-          cnpj: activeCompany.cnpj.slice(0, 24),
-          niche: activeCompany.niche,
-          updatedAt: serverTimestamp(),
-        });
+        },
+        { merge: true }
+      );
+
+      // Sync ALL team users
+      for (const usr of activeCompany.users) {
+        const uRef = doc(db, 'companies', compId, 'users', usr.id);
+        await setDoc(
+          uRef,
+          {
+            name: usr.name,
+            email: usr.email,
+            password: usr.password || '123456',
+            role: usr.role,
+            sectorIds: usr.sectorIds || [],
+            status: usr.status,
+            initials: usr.initials,
+            avatarBg: usr.avatarBg,
+            allowedSections: usr.allowedSections || [],
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
       }
 
-      // Sync company settings doc
-      const settingsRef = doc(db, 'companies', compId, 'settings', 'main');
-      await setDoc(settingsRef, {
-        ownerId: firebaseUser.uid,
-        companyId: compId,
-        lgpdStopOnSair: activeCompany.settings.lgpdStopOnSair,
-        lgpdMaskPhone: activeCompany.settings.lgpdMaskPhone,
-        lgpdRetentionMonths: activeCompany.settings.lgpdRetentionMonths,
-        chatbotWelcome: activeCompany.chatbot.welcomeMessage.slice(0, 1000),
-        updatedAt: serverTimestamp(),
-      });
+      // Sync ALL conversations
+      for (const conv of activeCompany.conversations) {
+        const cRef = doc(db, 'companies', compId, 'conversations', conv.id);
+        await setDoc(
+          cRef,
+          {
+            contactId: conv.contactId,
+            sectorId: conv.sectorId,
+            assigneeId: conv.assigneeId || '',
+            status: conv.status,
+            unreadCount: conv.unreadCount,
+            unanswered: Boolean(conv.unanswered),
+            lastMessage: (conv.lastMessage || '').slice(0, 500),
+            lastMessageTime: conv.lastMessageTime || '',
+            startedAt: conv.startedAt || '',
+            messages: (conv.messages || []).slice(-100),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
 
-      // Sync top contacts (bounded <= 6 for quota efficiency)
-      const topContacts: Contact[] = activeCompany.contacts.slice(0, 6);
-      for (const ct of topContacts) {
+      // Sync ALL contacts
+      for (const ct of activeCompany.contacts) {
         const ctRef = doc(db, 'companies', compId, 'contacts', ct.id);
-        const ctSnap = await getDoc(ctRef);
-        if (!ctSnap.exists()) {
-          await setDoc(ctRef, {
-            ownerId: firebaseUser.uid,
-            companyId: compId,
+        await setDoc(
+          ctRef,
+          {
             name: ct.name.slice(0, 120),
             phone: ct.phone.slice(0, 32),
-            address: ct.address.slice(0, 240),
-            nicheValue: ct.nicheValue.slice(0, 120),
-            propertyType: ct.propertyType.slice(0, 80),
-            tags: ct.tags.slice(0, 10),
-            assigneeId: ct.assigneeId.slice(0, 128),
-            notes: ct.notes.slice(0, 1000),
-            optedOut: Boolean(ct.optedOut),
-            createdAt: serverTimestamp(),
+            address: (ct.address || '').slice(0, 240),
+            nicheValue: (ct.nicheValue || '').slice(0, 120),
+            propertyType: (ct.propertyType || '').slice(0, 80),
+            tags: ct.tags || [],
+            assigneeId: ct.assigneeId || '',
+            notes: (ct.notes || '').slice(0, 1000),
             updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      // Sync top follow-ups, deals & invoices (bounded <= 4 each)
-      const topFollowups: FollowUpItem[] = activeCompany.followups.slice(0, 4);
-      for (const fu of topFollowups) {
-        const fuRef = doc(db, 'companies', compId, 'followups', fu.id);
-        const fuSnap = await getDoc(fuRef);
-        if (!fuSnap.exists()) {
-          await setDoc(fuRef, {
-            ownerId: firebaseUser.uid,
-            companyId: compId,
-            contactId: fu.contactId,
-            contactName: fu.contactName.slice(0, 120),
-            reason: fu.reason.slice(0, 240),
-            assigneeId: fu.assigneeId,
-            dueDate: fu.dueDate,
-            dueTime: fu.dueTime,
-            status: fu.status,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      const topDeals: FunnelDeal[] = activeCompany.deals.slice(0, 4);
-      for (const dl of topDeals) {
-        const dlRef = doc(db, 'companies', compId, 'deals', dl.id);
-        const dlSnap = await getDoc(dlRef);
-        if (!dlSnap.exists()) {
-          await setDoc(dlRef, {
-            ownerId: firebaseUser.uid,
-            companyId: compId,
-            contactId: dl.contactId,
-            contactName: dl.contactName.slice(0, 120),
-            serviceTitle: dl.serviceTitle.slice(0, 180),
-            value: dl.value,
-            stage: dl.stageId,
-            daysInStage: dl.daysInStage,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      const topInvoices: InvoiceItem[] = activeCompany.invoices.slice(0, 4);
-      for (const inv of topInvoices) {
-        const invRef = doc(db, 'companies', compId, 'invoices', inv.id);
-        const invSnap = await getDoc(invRef);
-        if (!invSnap.exists()) {
-          await setDoc(invRef, {
-            ownerId: firebaseUser.uid,
-            companyId: compId,
-            contactId: inv.contactId,
-            clientName: inv.clientName.slice(0, 120),
-            amount: inv.amount,
-            dueDate: inv.dueDate,
-            status: inv.status,
-            boletoLink: inv.boletoLink.slice(0, 240),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
+          },
+          { merge: true }
+        );
       }
 
       setCloudSyncStatus('synced');
-      showToast('Dados sincronizados com segurança no Firebase Firestore!', 'success');
+      showToast('Usuários e dados sincronizados na nuvem com sucesso!', 'success');
     } catch (error) {
       setCloudSyncStatus('local');
-      handleFirestoreError(error, OperationType.WRITE, companyPath);
+      handleFirestoreError(error, OperationType.WRITE, `companies/${compId}`);
     }
   };
 
