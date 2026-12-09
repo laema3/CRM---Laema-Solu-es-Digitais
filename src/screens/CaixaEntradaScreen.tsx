@@ -11,6 +11,7 @@ import {
   Film,
   Image as ImageIcon,
   Info,
+  MessageSquareText,
   Mic,
   Paperclip,
   Pause,
@@ -764,8 +765,11 @@ export const CaixaEntradaScreen: React.FC = () => {
 
         <div className="flex-1 overflow-y-auto py-2 space-y-1">
           {filteredConversations.length === 0 ? (
-            <div className="p-6 text-center text-xs text-slate-500">
-              Nenhuma conversa encontrada.
+            <div className="p-6 text-center text-xs text-slate-500 space-y-1">
+              <p className="font-semibold text-slate-700">Nenhuma conversa ativa</p>
+              <p className="text-[11px] text-slate-400">
+                Aguardando novas mensagens no WhatsApp ou use o botão &ldquo;Criar chamada&rdquo;.
+              </p>
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -838,8 +842,14 @@ export const CaixaEntradaScreen: React.FC = () => {
         >
           {!activeConversation || !activeContact ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500">
-              <p className="text-sm font-medium text-slate-700">
-                Selecione uma conversa à esquerda para iniciar o atendimento.
+              <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 mb-3">
+                <MessageSquareText className="w-6 h-6" />
+              </div>
+              <p className="text-sm font-bold text-slate-800">
+                Caixa de entrada pronta para testes
+              </p>
+              <p className="text-xs text-slate-500 max-w-sm mt-1">
+                Tudo zerado! Assim que receber mensagens reais no WhatsApp ou iniciar uma chamada, as mensagens aparecerão aqui em tempo real.
               </p>
             </div>
           ) : (

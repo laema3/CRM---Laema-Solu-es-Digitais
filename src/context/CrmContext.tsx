@@ -213,6 +213,8 @@ interface CrmContextValue {
   // Meta (Instagram & Facebook)
   metaStatus: MetaStatusResponse | null;
   refreshMetaStatus: () => Promise<void>;
+  // Clean Data Reset
+  resetAllDataToClean: () => void;
 }
 
 const CrmContext = createContext<CrmContextValue | null>(null);
@@ -223,7 +225,7 @@ function loadInitialState(): {
   notifications: NotificationItem[];
 } {
   try {
-    const CLEAN_KEY = 'laema_clean_v5';
+    const CLEAN_KEY = 'laema_clean_v8_fresh';
     if (!localStorage.getItem(CLEAN_KEY)) {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.setItem(CLEAN_KEY, 'true');
@@ -1548,6 +1550,23 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const resetAllDataToClean = () => {
+    setActiveCompany((comp) => ({
+      ...comp,
+      contacts: [],
+      conversations: [],
+      followups: [],
+      invoices: [],
+      deals: [],
+      auditLogs: [],
+      dailyAttendances: [],
+    }));
+    setNotifications([]);
+    setSelectedConversationId(null);
+    localStorage.removeItem(STORAGE_KEY);
+    showToast('Todos os dados de teste foram apagados com sucesso.', 'success');
+  };
+
   return (
     <CrmContext.Provider
       value={{
@@ -1585,6 +1604,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sendFollowUpNow,
         metaStatus,
         refreshMetaStatus,
+        resetAllDataToClean,
         isAuthenticated,
         login,
         logout,

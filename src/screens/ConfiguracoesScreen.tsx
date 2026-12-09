@@ -45,9 +45,11 @@ export const ConfiguracoesScreen: React.FC = () => {
     showToast,
     configInitialTab,
     clearConfigInitialTab,
+    resetAllDataToClean,
   } = useCrm();
 
   const [tab, setTab] = useState<ConfigTab>('empresa');
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   useEffect(() => {
     if (configInitialTab) {
@@ -415,6 +417,59 @@ export const ConfiguracoesScreen: React.FC = () => {
                 <Save className="w-4 h-4" />
                 Salvar dados da empresa
               </button>
+
+              {/* Maintenance / Clean Test Data Card */}
+              <div className="pt-6 border-t border-slate-200 mt-6">
+                <div className="p-4 rounded-xl border border-red-200 bg-red-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h4 className="text-sm font-bold text-red-900">
+                      Zerar dados de teste
+                    </h4>
+                    <p className="text-xs text-red-700/80 mt-0.5">
+                      Apaga todas as conversas, contatos, follow-ups e cobranças de demonstração para você iniciar seus testes com clientes reais.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetOpen(true)}
+                    className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold shrink-0 transition-colors cursor-pointer shadow-2xs"
+                  >
+                    Zerar dados agora
+                  </button>
+                </div>
+              </div>
+
+              {confirmResetOpen && (
+                <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+                    <h3 className="text-base font-bold text-slate-900">
+                      Confirmar limpeza dos dados de teste
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Esta ação irá remover todas as conversas de exemplo, contatos fictícios, lembretes de follow-up e cobranças de teste. As configurações da empresa, setores e usuários serão preservados. Deseja continuar?
+                    </p>
+                    <div className="flex justify-end gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetOpen(false)}
+                        className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmResetOpen(false);
+                          resetAllDataToClean();
+                        }}
+                        className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-2xs"
+                      >
+                        Sim, zerar dados
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </form>
           )}
 
