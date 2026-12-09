@@ -1280,16 +1280,52 @@ async function bootstrap(): Promise<void> {
   loadPersistedContacts();
   loadPersistedFollowUps();
 
+  const WORKSPACE_FILE = path.join(DATA_DIR, 'workspace.json');
+
   const app = express();
   app.set('trust proxy', 1);
   app.use(
     express.json({
-      limit: '128kb',
+      limit: '10mb',
       verify: (req, _res, buf) => {
         (req as Request & { rawBody?: Buffer }).rawBody = buf;
       },
     })
   );
+
+  // --- Shared Workspace Sync across all computers ---
+  app.get('/api/workspace', (_req: Request, res: Response) => {
+    try {
+      if (fs.existsSync(WORKSPACE_FILE)) {
+        const raw = fs.readFileSync(WORKSPACE_FILE, 'utf8');
+        res.json(JSON.parse(raw));
+        return;
+      }
+      res.json({ workspace: null, updatedAt: 0 });
+    } catch {
+      res.json({ workspace: null, updatedAt: 0 });
+    }
+  });
+
+  app.post('/api/workspace', (req: Request, res: Response) => {
+    try {
+      const body = req.body as { workspace?: unknown; updatedAt?: number } | undefined;
+      if (!body || !body.workspace || typeof body.workspace !== 'object') {
+        res.status(400).json({ error: 'Workspace inválido.' });
+        return;
+      }
+      const updatedAt = typeof body.updatedAt === 'number' ? body.updatedAt : Date.now();
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(
+        WORKSPACE_FILE,
+        JSON.stringify({ workspace: body.workspace, updatedAt }),
+        'utf8'
+      );
+      res.json({ ok: true, updatedAt });
+    } catch {
+      res.status(500).json({ error: 'Falha ao salvar workspace no servidor.' });
+    }
+  });
 
   // --- Meta (Instagram Direct & Facebook Messenger) routes ---
   registerMetaRoutes(app, requireSameOriginClient, DATA_DIR);

@@ -325,24 +325,112 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [waContactsCount, setWaContactsCount] = useState<number>(0);
   const [metaStatus, setMetaStatus] = useState<MetaStatusResponse | null>(null);
 
-  // Ensure shared Firestore workspace (companies/dedetimax) exists on startup
+  const hasLoadedRemoteRef = useRef<boolean>(false);
+  const isApplyingRemoteRef = useRef<boolean>(false);
+  const lastRemoteUpdatedAtRef = useRef<number>(0);
+
+  // Ensure Lázaro is always present in a user list
+  const ensureLazaroInUsers = (usersList: TeamUser[]): TeamUser[] => {
+    const list = Array.isArray(usersList) ? usersList : INITIAL_COMPANY.users;
+    const hasLazaro = list.some(
+      (u) => u && (u.id === 'usr-lazaro' || u.name?.toLowerCase().includes('lazar'))
+    );
+    const withLazaro: TeamUser[] = hasLazaro
+      ? list
+      : [
+          {
+            id: 'usr-lazaro',
+            name: 'Lázaro',
+            email: 'lazaro@dedetimax.com.br',
+            password: 'laz.ls2028',
+            role: 'master',
+            sectorIds: ['sec-comercial', 'sec-tecnico', 'sec-financeiro', 'sec-suporte'],
+            status: 'online',
+            initials: 'LZ',
+            avatarBg: '#059669',
+            allowedSections: DEFAULT_MASTER_SECTIONS,
+          },
+          ...list,
+        ];
+    return withLazaro.map((u) => ({
+      ...u,
+      allowedSections:
+        u.role === 'master'
+          ? DEFAULT_MASTER_SECTIONS
+          : u.allowedSections || DEFAULT_ATENDENTE_SECTIONS,
+    }));
+  };
+
+  // Strip large base64 data URLs before writing to Firestore (1MB document limit)
+  const sanitizeWorkspaceForCloud = (comp: CompanyWorkspace): CompanyWorkspace => {
+    return {
+      ...comp,
+      conversations: (comp.conversations || []).map((conv) => ({
+        ...conv,
+        messages: (conv.messages || []).slice(-150).map((m) => {
+          if (m.mediaUrl && m.mediaUrl.startsWith('data:') && m.mediaUrl.length > 40000) {
+            return { ...m, mediaUrl: undefined };
+          }
+          return m;
+        }),
+      })),
+    };
+  };
+
+  // Merge remote workspace with local custom data so custom users are NEVER lost
+  const applyRemoteWorkspace = (remoteCompany: CompanyWorkspace, remoteTs: number) => {
+    if (!remoteCompany || !remoteCompany.id) return;
+    if (remoteTs > 0 && remoteTs < lastRemoteUpdatedAtRef.current) return;
+    if (remoteTs > 0) {
+      lastRemoteUpdatedAtRef.current = remoteTs;
+    }
+    isApplyingRemoteRef.current = true;
+    setActiveCompany((prev) => {
+      const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
+      const localUsers = Array.isArray(prev.users) ? prev.users : [];
+
+      // If remote only has the default 3-4 seed users, but local has custom users added by the admin,
+      // merge local custom users into the list so we never wipe out the admin's work!
+      const mergedUserMap = new Map<string, TeamUser>();
+      for (const u of remoteUsers) {
+        if (u && u.id) mergedUserMap.set(u.id, u);
+      }
+      if (localUsers.length > remoteUsers.length) {
+        for (const u of localUsers) {
+          if (u && u.id && !mergedUserMap.has(u.id)) {
+            mergedUserMap.set(u.id, u);
+          }
+        }
+      }
+
+      const finalUsers = ensureLazaroInUsers(Array.from(mergedUserMap.values()));
+
+      return {
+        ...INITIAL_COMPANY,
+        ...remoteCompany,
+        users: finalUsers,
+        businessHours: remoteCompany.businessHours || prev.businessHours || INITIAL_COMPANY.businessHours,
+      };
+    });
+    setCloudSyncStatus('synced');
+  };
+
+  // Real-time multi-computer sync via Firestore (companies/dedetimax) + Server API fallback
   useEffect(() => {
     const compRef = doc(db, 'companies', 'dedetimax');
-    getDoc(compRef)
-      .then((snap) => {
-        if (!snap.exists()) {
-          setDoc(compRef, {
-            companyWorkspace: JSON.stringify(INITIAL_COMPANY),
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
+
+    // 1. Also check server-side /api/workspace on startup
+    fetch('/api/workspace')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (res && res.workspace && res.workspace.id) {
+          applyRemoteWorkspace(res.workspace, Number(res.updatedAt) || 0);
+          hasLoadedRemoteRef.current = true;
         }
       })
       .catch(() => {});
-  }, []);
 
-  // Real-time multi-computer sync via Firestore (companies/dedetimax)
-  useEffect(() => {
-    const compRef = doc(db, 'companies', 'dedetimax');
+    // 2. Real-time Firestore listener across all 7 computers (works across all deploys and instances)
     const unsub = onSnapshot(
       compRef,
       (snap) => {
@@ -351,52 +439,74 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (data.companyWorkspace) {
             try {
               const remoteCompany = JSON.parse(data.companyWorkspace);
-              setActiveCompany((prev) => {
-                const mergedUsers = remoteCompany.users || prev.users;
-                const hasLazaro = mergedUsers.some((u: any) => u.id === 'usr-lazaro' || u.name.toLowerCase().includes('lazar'));
-                const finalUsers = hasLazaro ? mergedUsers : [
-                  {
-                    id: 'usr-lazaro',
-                    name: 'Lázaro',
-                    email: 'lazaro@dedetimax.com.br',
-                    password: 'laz.ls2028',
-                    role: 'master',
-                    sectorIds: ['sec-comercial', 'sec-tecnico', 'sec-financeiro', 'sec-suporte'],
-                    status: 'online',
-                    initials: 'LZ',
-                    avatarBg: '#059669',
-                    allowedSections: DEFAULT_MASTER_SECTIONS,
-                  },
-                  ...mergedUsers,
-                ];
-
-                return {
-                  ...INITIAL_COMPANY,
-                  ...remoteCompany,
-                  users: finalUsers,
-                };
-              });
+              const remoteTs = typeof data.clientUpdatedAt === 'number' ? data.clientUpdatedAt : Date.now();
+              applyRemoteWorkspace(remoteCompany, remoteTs);
             } catch {}
           }
+          hasLoadedRemoteRef.current = true;
+        } else {
+          // Document doesn't exist yet in Firestore — seed it with current local state
+          hasLoadedRemoteRef.current = true;
+          const sanitized = sanitizeWorkspaceForCloud(activeCompanyRef.current);
+          const nowTs = Date.now();
+          lastRemoteUpdatedAtRef.current = nowTs;
+          setDoc(
+            compRef,
+            {
+              companyWorkspace: JSON.stringify(sanitized),
+              clientUpdatedAt: nowTs,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ).catch(() => {});
         }
       },
-      () => {}
+      (err) => {
+        console.warn('[Laema Cloud Sync] Firestore listener warning:', err);
+        hasLoadedRemoteRef.current = true;
+      }
     );
+
     return () => unsub();
   }, []);
 
+  // Push local state changes to Firestore + Server ONLY after initial remote load completes
   useEffect(() => {
+    if (!hasLoadedRemoteRef.current) return;
+    if (isApplyingRemoteRef.current) {
+      isApplyingRemoteRef.current = false;
+      return;
+    }
+
     const timer = setTimeout(() => {
+      const sanitized = sanitizeWorkspaceForCloud(activeCompany);
+      const nowTs = Date.now();
+      lastRemoteUpdatedAtRef.current = nowTs;
+
+      // Save to Firestore (shared across all computers & deploys)
       const compRef = doc(db, 'companies', 'dedetimax');
       setDoc(
         compRef,
         {
-          companyWorkspace: JSON.stringify(activeCompany),
+          companyWorkspace: JSON.stringify(sanitized),
+          clientUpdatedAt: nowTs,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
-      ).catch(() => {});
-    }, 800);
+      )
+        .then(() => setCloudSyncStatus('synced'))
+        .catch((err) => {
+          console.warn('[Laema Cloud Sync] Failed to write to Firestore:', err);
+        });
+
+      // Also save to Express server disk
+      fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspace: sanitized, updatedAt: nowTs }),
+      }).catch(() => {});
+    }, 600);
+
     return () => clearTimeout(timer);
   }, [activeCompany]);
 
@@ -1247,99 +1357,37 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const syncActiveCompanyToCloud = async () => {
-    if (!firebaseUser || !firebaseUser.emailVerified) {
-      showToast('Faça login com Google para sincronizar na nuvem.', 'info');
-      return;
-    }
     setCloudSyncStatus('syncing');
-    const compId = `${firebaseUser.uid.slice(0, 8)}_${activeCompany.id}`;
     try {
-      const companyRef = doc(db, 'companies', compId);
+      const sanitized = sanitizeWorkspaceForCloud(activeCompany);
+      const nowTs = Date.now();
+      lastRemoteUpdatedAtRef.current = nowTs;
+
+      // 1. Save to shared Firestore doc (accessible by all 7 computers without Google login)
+      const sharedCompRef = doc(db, 'companies', 'dedetimax');
       await setDoc(
-        companyRef,
+        sharedCompRef,
         {
-          ownerId: firebaseUser.uid,
-          name: activeCompany.name.slice(0, 140),
-          cnpj: activeCompany.cnpj.slice(0, 24),
-          niche: activeCompany.niche,
-          plan: 'pro',
-          status: 'ativa',
-          whatsappStatus: activeCompany.whatsapp.status,
-          whatsappNumber: activeCompany.whatsapp.number.slice(0, 32),
-          usersCount: activeCompany.users.length,
+          companyWorkspace: JSON.stringify(sanitized),
+          clientUpdatedAt: nowTs,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
 
-      // Sync ALL team users
-      for (const usr of activeCompany.users) {
-        const uRef = doc(db, 'companies', compId, 'users', usr.id);
-        await setDoc(
-          uRef,
-          {
-            name: usr.name,
-            email: usr.email,
-            password: usr.password || '123456',
-            role: usr.role,
-            sectorIds: usr.sectorIds || [],
-            status: usr.status,
-            initials: usr.initials,
-            avatarBg: usr.avatarBg,
-            allowedSections: usr.allowedSections || [],
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
-
-      // Sync ALL conversations
-      for (const conv of activeCompany.conversations) {
-        const cRef = doc(db, 'companies', compId, 'conversations', conv.id);
-        await setDoc(
-          cRef,
-          {
-            contactId: conv.contactId,
-            sectorId: conv.sectorId,
-            assigneeId: conv.assigneeId || '',
-            status: conv.status,
-            unreadCount: conv.unreadCount,
-            unanswered: Boolean(conv.unanswered),
-            lastMessage: (conv.lastMessage || '').slice(0, 500),
-            lastMessageTime: conv.lastMessageTime || '',
-            startedAt: conv.startedAt || '',
-            messages: (conv.messages || []).slice(-100),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
-
-      // Sync ALL contacts
-      for (const ct of activeCompany.contacts) {
-        const ctRef = doc(db, 'companies', compId, 'contacts', ct.id);
-        await setDoc(
-          ctRef,
-          {
-            name: ct.name.slice(0, 120),
-            phone: ct.phone.slice(0, 32),
-            address: (ct.address || '').slice(0, 240),
-            nicheValue: (ct.nicheValue || '').slice(0, 120),
-            propertyType: (ct.propertyType || '').slice(0, 80),
-            tags: ct.tags || [],
-            assigneeId: ct.assigneeId || '',
-            notes: (ct.notes || '').slice(0, 1000),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
+      // 2. Also save to server-side disk API
+      await fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspace: sanitized, updatedAt: nowTs }),
+      }).catch(() => {});
 
       setCloudSyncStatus('synced');
-      showToast('Usuários e dados sincronizados na nuvem com sucesso!', 'success');
+      showToast('Usuários e dados sincronizados com todos os computadores!', 'success');
     } catch (error) {
       setCloudSyncStatus('local');
-      handleFirestoreError(error, OperationType.WRITE, `companies/${compId}`);
+      console.error('Erro ao sincronizar na nuvem:', error);
+      showToast('Erro ao sincronizar dados na nuvem.', 'warning');
     }
   };
 

@@ -441,18 +441,19 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {/* Cloud Sync Status */}
-            {firebaseUser ? (
-              <button
-                type="button"
-                onClick={syncActiveCompanyToCloud}
-                disabled={cloudSyncStatus === 'syncing'}
-                className="w-9 h-9 rounded-full border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-emerald-600 transition-colors shadow-2xs"
-                title={`Sincronizado com Firebase (${firebaseUser.email})`}
-              >
-                <Cloud className="w-4 h-4" />
-              </button>
-            ) : null}
+            {/* Cloud Sync Status (Always active across all computers) */}
+            <button
+              type="button"
+              onClick={syncActiveCompanyToCloud}
+              disabled={cloudSyncStatus === 'syncing'}
+              className="px-3 h-9 rounded-full border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 flex items-center gap-1.5 text-emerald-700 text-xs font-semibold transition-colors shadow-2xs"
+              title="Sincronizar usuários, contatos e conversas com todos os computadores"
+            >
+              <Cloud className="w-4 h-4" />
+              <span className="hidden sm:inline">
+                {cloudSyncStatus === 'syncing' ? 'Sincronizando...' : 'Sincronizado na Nuvem'}
+              </span>
+            </button>
 
             {/* Notification Bell + Dropdown */}
             <div className="relative" ref={notifRef}>
