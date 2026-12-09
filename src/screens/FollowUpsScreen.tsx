@@ -12,11 +12,13 @@ import {
   Search,
   Send,
   Sparkles,
+  UserCheck,
+  UserPlus,
   X,
   Zap,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
-import { FollowUpItem } from '../types/crm';
+import { Contact, Conversation, FollowUpItem } from '../types/crm';
 import {
   computeFollowUpGroup,
   getLocalIsoDate,
@@ -41,8 +43,11 @@ export const FollowUpsScreen: React.FC = () => {
     activeCompany.settings.followupTemplate
   );
   const [modalOpen, setModalOpen] = useState(false);
+  const [contactMode, setContactMode] = useState<'select' | 'new'>('select');
   const [contactSearch, setContactSearch] = useState('');
   const [contactId, setContactId] = useState(activeCompany.contacts[0]?.id || '');
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactPhone, setNewContactPhone] = useState('');
   const [reason, setReason] = useState('');
   const [dueDate, setDueDate] = useState(() => getLocalIsoDate());
   const [dueTime, setDueTime] = useState(() => getTimeWithOffset(5));
@@ -69,26 +74,68 @@ export const FollowUpsScreen: React.FC = () => {
       .slice(0, 120);
   }, [activeCompany.contacts, contactSearch]);
 
-  const buildDefaultMessage = (targetContactId: string, targetAssigneeId: string) => {
-    const ct = activeCompany.contacts.find((c) => c.id === targetContactId);
+  const buildDefaultMessage = (
+    targetContactIdOrName: string,
+    targetAssigneeId: string,
+    isDirectName = false
+  ) => {
+    let clientFirstName = 'Cliente';
+    if (isDirectName) {
+      const clean = targetContactIdOrName.trim();
+      clientFirstName = clean ? clean.split(' ')[0] : 'Cliente';
+    } else {
+      const ct = activeCompany.contacts.find((c) => c.id === targetContactIdOrName);
+      clientFirstName = (ct?.name || 'Cliente').split(' ')[0];
+    }
     const asg = activeCompany.users.find((u) => u.id === targetAssigneeId);
     return interpolateTemplate(templateDraft, {
-      nome: (ct?.name || 'Cliente').split(' ')[0],
+      nome: clientFirstName,
       atendente: (asg?.name || activeUser.name).split(' ')[0],
     });
   };
 
   const openNewModal = () => {
+    const hasContacts = activeCompany.contacts.length > 0;
     const defaultContactId = activeCompany.contacts[0]?.id || '';
+    setContactMode(hasContacts ? 'select' : 'new');
     setContactSearch('');
     setContactId(defaultContactId);
+    setNewContactName('');
+    setNewContactPhone('');
     setReason('');
     setDueDate(getLocalIsoDate());
     setDueTime(getTimeWithOffset(5));
     setAssigneeId(activeUser.id);
     setAutoSend(true);
-    setCustomMessage(buildDefaultMessage(defaultContactId, activeUser.id));
+    if (hasContacts && defaultContactId) {
+      setCustomMessage(buildDefaultMessage(defaultContactId, activeUser.id));
+    } else {
+      setCustomMessage(buildDefaultMessage('Cliente', activeUser.id, true));
+    }
     setModalOpen(true);
+  };
+
+  const handleNewNameChange = (val: string) => {
+    setNewContactName(val);
+    setCustomMessage(buildDefaultMessage(val, assigneeId, true));
+  };
+
+  const handleSwitchToNewContact = (presetName = '') => {
+    setContactMode('new');
+    const initialName = presetName || newContactName;
+    if (presetName) {
+      setNewContactName(presetName);
+    }
+    setCustomMessage(buildDefaultMessage(initialName || 'Cliente', assigneeId, true));
+  };
+
+  const handleSwitchToSelect = () => {
+    setContactMode('select');
+    const targetId = contactId || activeCompany.contacts[0]?.id || '';
+    if (targetId) {
+      setContactId(targetId);
+      setCustomMessage(buildDefaultMessage(targetId, assigneeId));
+    }
   };
 
   const groups: {
@@ -303,17 +350,112 @@ export const FollowUpsScreen: React.FC = () => {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const contact = activeCompany.contacts.find((c) => c.id === contactId);
-    if (!contact || !reason.trim()) return;
+    if (!reason.trim()) {
+      showToast('Por favor, informe o motivo ou ação do follow-up.', 'warning');
+      return;
+    }
+
+    let targetContact: Contact | undefined;
+
+    if (contactMode === 'new') {
+      const cleanName = newContactName.trim();
+      const rawPhone = newContactPhone.trim();
+      const digits = rawPhone.replace(/\D/g, '');
+
+      if (!cleanName) {
+        showToast('Informe o nome do novo contato.', 'warning');
+        return;
+      }
+      if (digits.length < 8) {
+        showToast('Informe um número de telefone/WhatsApp com DDD válido.', 'warning');
+        return;
+      }
+
+      // Check if a contact with this phone already exists in contacts
+      const existing = activeCompany.contacts.find((c) => {
+        const cDigits = c.phone.replace(/\D/g, '');
+        return (
+          cDigits === digits ||
+          (digits.length >= 8 && cDigits.endsWith(digits.slice(-8)))
+        );
+      });
+
+      if (existing) {
+        targetContact = existing;
+      } else {
+        const newContact: Contact = {
+          id: `ct-${Date.now()}`,
+          name: cleanName,
+          phone: rawPhone,
+          address: 'Endereço a confirmar',
+          nicheValue: 'Follow-up',
+          propertyType: 'A definir',
+          tags: ['Follow-up'],
+          assigneeId: assigneeId || activeUser.id,
+          notes: 'Cadastrado no agendamento de follow-up',
+          source: 'manual',
+          createdAt: new Date().toLocaleDateString('pt-BR'),
+        };
+
+        const newConv: Conversation = {
+          id: `conv-${Date.now()}`,
+          contactId: newContact.id,
+          sectorId: activeCompany.sectors[0]?.id || 'sec-comercial',
+          assigneeId: assigneeId || activeUser.id,
+          status: 'aberta',
+          unreadCount: 0,
+          unanswered: false,
+          lastMessage: 'Contato cadastrado no agendamento de follow-up',
+          lastMessageTime: 'Agora',
+          startedAt: new Date().toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          durationMinutes: 1,
+          firstResponseMinutes: 1,
+          transfersCount: 0,
+          messages: [
+            {
+              id: `sys-${Date.now()}`,
+              sender: 'system',
+              type: 'system',
+              text: `Contato cadastrado por ${activeUser.name} no agendamento de follow-up.`,
+              timestamp: 'Agora',
+            },
+          ],
+        };
+
+        targetContact = newContact;
+        updateActiveCompany((comp) => ({
+          ...comp,
+          contacts: [newContact, ...comp.contacts],
+          conversations: [newConv, ...comp.conversations],
+        }));
+      }
+    } else {
+      targetContact = activeCompany.contacts.find((c) => c.id === contactId);
+      if (!targetContact) {
+        showToast(
+          'Selecione um contato existente ou clique em "+ Novo contato".',
+          'warning'
+        );
+        return;
+      }
+    }
 
     const group = computeFollowUpGroup(dueDate, dueTime);
     const finalMessage =
-      customMessage.trim() || buildDefaultMessage(contact.id, assigneeId);
+      customMessage.trim() ||
+      buildDefaultMessage(
+        contactMode === 'new' ? targetContact.name : targetContact.id,
+        assigneeId,
+        contactMode === 'new'
+      );
 
     const newItem: FollowUpItem = {
       id: `fu-${Date.now()}`,
-      contactId: contact.id,
-      contactName: contact.name,
+      contactId: targetContact.id,
+      contactName: targetContact.name,
       reason: reason.trim(),
       assigneeId,
       dueDate,
@@ -331,13 +473,15 @@ export const FollowUpsScreen: React.FC = () => {
     }));
 
     setReason('');
+    setNewContactName('');
+    setNewContactPhone('');
     setModalOpen(false);
 
     if (autoSend) {
       const res = await scheduleFollowUpOnServer(newItem);
       if (res.ok) {
         showToast(
-          `Follow-up automático agendado para ${contact.name} em ${dueDate
+          `Follow-up agendado com sucesso para ${targetContact.name} em ${dueDate
             .split('-')
             .reverse()
             .join('/')} às ${dueTime}.`,
@@ -358,7 +502,10 @@ export const FollowUpsScreen: React.FC = () => {
         );
       }
     } else {
-      showToast('Follow-up manual agendado com sucesso.', 'success');
+      showToast(
+        `Follow-up manual salvo com sucesso para ${targetContact.name}.`,
+        'success'
+      );
     }
   };
 
@@ -715,35 +862,168 @@ export const FollowUpsScreen: React.FC = () => {
               </button>
             </div>
             <form onSubmit={(e) => void handleCreate(e)} className="p-5 space-y-4">
+              {/* Destinatário: Selecionar existente ou Criar novo */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Contato
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Destinatário do follow-up
                 </label>
-                <div className="relative mb-2">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={contactSearch}
-                    onChange={(e) => setContactSearch(e.target.value)}
-                    placeholder="Filtrar contato por nome ou número..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-[#6D28D9]"
-                  />
+
+                {/* Alternador de Modo */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg mb-3">
+                  <button
+                    type="button"
+                    onClick={handleSwitchToSelect}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-medium transition-colors ${
+                      contactMode === 'select'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    Contato existente ({activeCompany.contacts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchToNewContact()}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-medium transition-colors ${
+                      contactMode === 'new'
+                        ? 'bg-[#6D28D9] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    + Novo contato
+                  </button>
                 </div>
-                <select
-                  value={contactId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setContactId(nextId);
-                    setCustomMessage(buildDefaultMessage(nextId, assigneeId));
-                  }}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  {filteredModalContacts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} · {c.phone}
-                    </option>
-                  ))}
-                </select>
+
+                {contactMode === 'select' ? (
+                  <div className="space-y-2">
+                    {activeCompany.contacts.length === 0 ? (
+                      <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                        <p className="font-medium">Nenhum contato cadastrado no momento.</p>
+                        <p className="text-[11px] text-amber-800/90 mt-1">
+                          Cadastre o contato diretamente preenchendo o nome e telefone.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchToNewContact()}
+                          className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6D28D9] text-white text-xs font-medium hover:bg-[#5B21B6]"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          Cadastrar novo contato
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={contactSearch}
+                            onChange={(e) => setContactSearch(e.target.value)}
+                            placeholder="Filtrar contato por nome ou número..."
+                            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-[#6D28D9]"
+                          />
+                        </div>
+
+                        {filteredModalContacts.length > 0 ? (
+                          <select
+                            value={contactId}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setContactId(nextId);
+                              setCustomMessage(buildDefaultMessage(nextId, assigneeId));
+                            }}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#6D28D9]"
+                          >
+                            {filteredModalContacts.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} · {c.phone}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2">
+                            <p>
+                              Nenhum contato encontrado para &quot;{contactSearch}&quot;.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchToNewContact(contactSearch)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6D28D9] text-white text-xs font-medium hover:bg-[#5B21B6]"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                              Cadastrar &quot;{contactSearch}&quot; como novo contato
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between pt-0.5">
+                          <span className="text-[11px] text-slate-500">
+                            Não encontrou na lista?
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchToNewContact(contactSearch)}
+                            className="text-[11px] font-semibold text-[#6D28D9] hover:underline inline-flex items-center gap-1"
+                          >
+                            <UserPlus className="w-3 h-3" />
+                            Cadastrar novo contato
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-purple-50/60 border border-purple-200/80 space-y-3">
+                    <div className="flex items-center justify-between text-xs text-purple-900 font-semibold">
+                      <span className="flex items-center gap-1.5">
+                        <UserPlus className="w-4 h-4 text-[#6D28D9]" />
+                        Cadastrar novo contato para o follow-up
+                      </span>
+                      {activeCompany.contacts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleSwitchToSelect}
+                          className="text-[11px] font-normal text-purple-700 hover:underline"
+                        >
+                          Voltar para lista existente
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Nome do contato <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required={contactMode === 'new'}
+                        value={newContactName}
+                        onChange={(e) => handleNewNameChange(e.target.value)}
+                        placeholder="Ex.: Carlos Eduardo Silva"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#6D28D9]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Telefone / WhatsApp com DDD <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        required={contactMode === 'new'}
+                        value={newContactPhone}
+                        onChange={(e) => setNewContactPhone(e.target.value)}
+                        placeholder="Ex.: (11) 98765-4321 ou 5511987654321"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#6D28D9]"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        O contato será salvo automaticamente no CRM e o follow-up será disparado para este número.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -791,7 +1071,13 @@ export const FollowUpsScreen: React.FC = () => {
                   onChange={(e) => {
                     const nextAsg = e.target.value;
                     setAssigneeId(nextAsg);
-                    setCustomMessage(buildDefaultMessage(contactId, nextAsg));
+                    if (contactMode === 'new') {
+                      setCustomMessage(
+                        buildDefaultMessage(newContactName || 'Cliente', nextAsg, true)
+                      );
+                    } else {
+                      setCustomMessage(buildDefaultMessage(contactId, nextAsg));
+                    }
                   }}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                 >
