@@ -4,8 +4,8 @@ import { useCrm } from '../context/CrmContext';
 
 export const LoginScreen: React.FC = () => {
   const { activeCompany, login, showToast } = useCrm();
-  const [email, setEmail] = useState('juliana@dedetimax.com.br');
-  const [password, setPassword] = useState('123456');
+  const [email, setEmail] = useState('lazaro@lsguarato.com.br');
+  const [password, setPassword] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

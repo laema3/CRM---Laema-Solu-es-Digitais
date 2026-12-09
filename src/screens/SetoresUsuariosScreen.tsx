@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckSquare,
   Clock,
+  Cloud,
   KeyRound,
   Pencil,
   Plus,
@@ -29,7 +30,14 @@ import {
 import { getInitials } from '../utils/crmHelpers';
 
 export const SetoresUsuariosScreen: React.FC = () => {
-  const { activeCompany, updateActiveCompany, showToast, logAudit } = useCrm();
+  const {
+    activeCompany,
+    updateActiveCompany,
+    showToast,
+    logAudit,
+    syncActiveCompanyToCloud,
+    cloudSyncStatus,
+  } = useCrm();
 
   // Sector Modal & Form State
   const [sectorModalOpen, setSectorModalOpen] = useState(false);
@@ -306,14 +314,26 @@ export const SetoresUsuariosScreen: React.FC = () => {
               Organize filas, horários de expediente e transferências por departamento.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreateSector}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Novo setor
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={syncActiveCompanyToCloud}
+              disabled={cloudSyncStatus === 'syncing'}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold whitespace-nowrap transition-colors"
+              title="Salvar e enviar setores e usuários para todos os computadores"
+            >
+              <Cloud className="w-4 h-4" />
+              {cloudSyncStatus === 'syncing' ? 'Sincronizando...' : 'Sincronizar em nuvem'}
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenCreateSector}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Novo setor
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -393,14 +413,26 @@ export const SetoresUsuariosScreen: React.FC = () => {
               Alterne o usuário no menu lateral esquerdo para testar a visão Master vs. Usuário.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreateUser}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-sm font-medium whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Novo usuário
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={syncActiveCompanyToCloud}
+              disabled={cloudSyncStatus === 'syncing'}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold whitespace-nowrap transition-colors"
+              title="Salvar e enviar usuários para todos os computadores"
+            >
+              <Cloud className="w-4 h-4" />
+              {cloudSyncStatus === 'syncing' ? 'Sincronizando...' : 'Sincronizar em nuvem'}
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenCreateUser}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-sm font-medium whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Novo usuário
+            </button>
+          </div>
         </div>
 
         <div className="bg-white border border-slate-200/80 rounded-[12px] overflow-hidden">

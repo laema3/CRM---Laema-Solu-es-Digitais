@@ -224,6 +224,81 @@ interface CrmContextValue {
 
 const CrmContext = createContext<CrmContextValue | null>(null);
 
+const LEGACY_TEST_USER_IDS = new Set(['usr-juliana', 'usr-carlos', 'usr-fernanda']);
+
+function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): CompanyWorkspace {
+  const baseSectors = Array.isArray(rawComp.sectors) && rawComp.sectors.length > 0
+    ? [...rawComp.sectors]
+    : [...INITIAL_COMPANY.sectors];
+
+  for (const seedSec of INITIAL_COMPANY.sectors) {
+    if (!baseSectors.some((s) => s.id === seedSec.id || s.name.toUpperCase() === seedSec.name.toUpperCase())) {
+      baseSectors.push(seedSec);
+    }
+  }
+
+  const rawUsers = Array.isArray(rawComp.users) ? rawComp.users : [];
+  // Filter out the old DedetiMax test users (Juliana, Carlos, Fernanda)
+  const cleanedUsers = rawUsers.filter(
+    (u) => u && u.id && !LEGACY_TEST_USER_IDS.has(u.id)
+  );
+
+  // Merge by email/id: keep existing custom users, and ensure all 7 LS Guarato users exist
+  const finalUsers: TeamUser[] = [...cleanedUsers];
+  for (const seedUser of INITIAL_COMPANY.users) {
+    const existingIdx = finalUsers.findIndex(
+      (u) =>
+        u.id === seedUser.id ||
+        u.email?.toLowerCase() === seedUser.email.toLowerCase() ||
+        u.name?.toLowerCase() === seedUser.name.toLowerCase()
+    );
+    if (existingIdx >= 0) {
+      // If it was Lázaro with old @dedetimax.com.br email, upgrade email and sectors
+      const existing = finalUsers[existingIdx];
+      if (seedUser.id === 'usr-lazaro') {
+        finalUsers[existingIdx] = {
+          ...seedUser,
+          ...existing,
+          email:
+            existing.email === 'lazaro@dedetimax.com.br'
+              ? seedUser.email
+              : existing.email || seedUser.email,
+          password: existing.password || seedUser.password,
+          role: 'master',
+          sectorIds: baseSectors.map((s) => s.id),
+          allowedSections: DEFAULT_MASTER_SECTIONS,
+        };
+      }
+    } else {
+      finalUsers.push(seedUser);
+    }
+  }
+
+  const normalizedUsers = finalUsers.map((u) => ({
+    ...u,
+    allowedSections:
+      u.role === 'master'
+        ? DEFAULT_MASTER_SECTIONS
+        : u.allowedSections && u.allowedSections.length > 0
+        ? u.allowedSections
+        : DEFAULT_ATENDENTE_SECTIONS,
+  }));
+
+  const isLegacyName =
+    !rawComp.name ||
+    rawComp.name.includes('DedetiMax') ||
+    rawComp.name.trim() === '';
+
+  return {
+    ...INITIAL_COMPANY,
+    ...rawComp,
+    name: isLegacyName ? INITIAL_COMPANY.name : rawComp.name!,
+    sectors: baseSectors,
+    users: normalizedUsers,
+    businessHours: rawComp.businessHours || INITIAL_COMPANY.businessHours,
+  };
+}
+
 function loadInitialState(): {
   company: CompanyWorkspace;
   activeUserId: string;
@@ -233,38 +308,18 @@ function loadInitialState(): {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-        const loadedUsers = parsed.company.users || INITIAL_COMPANY.users;
-        const hasLazaro = loadedUsers.some((u: TeamUser) => u.id === 'usr-lazaro' || u.name.toLowerCase().includes('lazar'));
-        const finalUsers = hasLazaro ? loadedUsers : [
-          {
-            id: 'usr-lazaro',
-            name: 'Lázaro',
-            email: 'lazaro@dedetimax.com.br',
-            password: 'laz.ls2028',
-            role: 'master',
-            sectorIds: ['sec-comercial', 'sec-tecnico', 'sec-financeiro', 'sec-suporte'],
-            status: 'online',
-            initials: 'LZ',
-            avatarBg: '#059669',
-            allowedSections: DEFAULT_MASTER_SECTIONS,
-          },
-          ...loadedUsers,
-        ];
+      if (parsed && parsed.company) {
+        const upgradedCompany = upgradeToLSGuaratoWorkspace(parsed.company);
+        const validUserId = upgradedCompany.users.some((u) => u.id === parsed.activeUserId)
+          ? parsed.activeUserId
+          : upgradedCompany.users[0]?.id || 'usr-lazaro';
 
         return {
-          company: {
-            ...INITIAL_COMPANY,
-            ...parsed.company,
-            users: finalUsers.map((u: TeamUser) => ({
-              ...u,
-              allowedSections: u.role === 'master' ? DEFAULT_MASTER_SECTIONS : (u.allowedSections || DEFAULT_ATENDENTE_SECTIONS),
-            })),
-            businessHours:
-              parsed.company.businessHours || INITIAL_COMPANY.businessHours,
-          },
-          activeUserId: parsed.activeUserId || finalUsers[0]?.id || '',
+          company: upgradedCompany,
+          activeUserId: validUserId,
           notifications: parsed.notifications || INITIAL_NOTIFICATIONS,
         };
+      }
     }
   } catch {
     // Fallback to seed data
@@ -329,38 +384,6 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isApplyingRemoteRef = useRef<boolean>(false);
   const lastRemoteUpdatedAtRef = useRef<number>(0);
 
-  // Ensure Lázaro is always present in a user list
-  const ensureLazaroInUsers = (usersList: TeamUser[]): TeamUser[] => {
-    const list = Array.isArray(usersList) ? usersList : INITIAL_COMPANY.users;
-    const hasLazaro = list.some(
-      (u) => u && (u.id === 'usr-lazaro' || u.name?.toLowerCase().includes('lazar'))
-    );
-    const withLazaro: TeamUser[] = hasLazaro
-      ? list
-      : [
-          {
-            id: 'usr-lazaro',
-            name: 'Lázaro',
-            email: 'lazaro@dedetimax.com.br',
-            password: 'laz.ls2028',
-            role: 'master',
-            sectorIds: ['sec-comercial', 'sec-tecnico', 'sec-financeiro', 'sec-suporte'],
-            status: 'online',
-            initials: 'LZ',
-            avatarBg: '#059669',
-            allowedSections: DEFAULT_MASTER_SECTIONS,
-          },
-          ...list,
-        ];
-    return withLazaro.map((u) => ({
-      ...u,
-      allowedSections:
-        u.role === 'master'
-          ? DEFAULT_MASTER_SECTIONS
-          : u.allowedSections || DEFAULT_ATENDENTE_SECTIONS,
-    }));
-  };
-
   // Strip large base64 data URLs before writing to Firestore (1MB document limit)
   const sanitizeWorkspaceForCloud = (comp: CompanyWorkspace): CompanyWorkspace => {
     return {
@@ -384,33 +407,34 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (remoteTs > 0) {
       lastRemoteUpdatedAtRef.current = remoteTs;
     }
-    isApplyingRemoteRef.current = true;
+
+    const hadLegacyUsersInRemote =
+      Array.isArray(remoteCompany.users) &&
+      remoteCompany.users.some((u) => u && LEGACY_TEST_USER_IDS.has(u.id));
+
+    isApplyingRemoteRef.current = !hadLegacyUsersInRemote;
     setActiveCompany((prev) => {
       const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
       const localUsers = Array.isArray(prev.users) ? prev.users : [];
 
-      // If remote only has the default 3-4 seed users, but local has custom users added by the admin,
-      // merge local custom users into the list so we never wipe out the admin's work!
       const mergedUserMap = new Map<string, TeamUser>();
       for (const u of remoteUsers) {
-        if (u && u.id) mergedUserMap.set(u.id, u);
+        if (u && u.id && !LEGACY_TEST_USER_IDS.has(u.id)) {
+          mergedUserMap.set(u.id, u);
+        }
       }
-      if (localUsers.length > remoteUsers.length) {
-        for (const u of localUsers) {
-          if (u && u.id && !mergedUserMap.has(u.id)) {
-            mergedUserMap.set(u.id, u);
-          }
+      for (const u of localUsers) {
+        if (u && u.id && !LEGACY_TEST_USER_IDS.has(u.id) && !mergedUserMap.has(u.id)) {
+          mergedUserMap.set(u.id, u);
         }
       }
 
-      const finalUsers = ensureLazaroInUsers(Array.from(mergedUserMap.values()));
-
-      return {
-        ...INITIAL_COMPANY,
+      return upgradeToLSGuaratoWorkspace({
         ...remoteCompany,
-        users: finalUsers,
-        businessHours: remoteCompany.businessHours || prev.businessHours || INITIAL_COMPANY.businessHours,
-      };
+        users: Array.from(mergedUserMap.values()),
+        businessHours:
+          remoteCompany.businessHours || prev.businessHours || INITIAL_COMPANY.businessHours,
+      });
     });
     setCloudSyncStatus('synced');
   };

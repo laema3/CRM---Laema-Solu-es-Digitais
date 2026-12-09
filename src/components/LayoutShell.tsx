@@ -369,8 +369,23 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
         )}
       </nav>
 
-      {/* Minimal WhatsApp connection footer */}
-      <div className="p-3 border-t border-slate-100">
+      {/* Cloud Sync & Minimal WhatsApp connection footer */}
+      <div className="p-3 border-t border-slate-100 space-y-2">
+        <button
+          type="button"
+          onClick={syncActiveCompanyToCloud}
+          disabled={cloudSyncStatus === 'syncing'}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition-colors shadow-2xs"
+          title="Salvar e sincronizar usuários e dados em todos os computadores"
+        >
+          <Cloud className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">
+            {cloudSyncStatus === 'syncing'
+              ? 'Sincronizando na nuvem...'
+              : 'Sincronizar em nuvem'}
+          </span>
+        </button>
+
         <button
           type="button"
           onClick={() => {
