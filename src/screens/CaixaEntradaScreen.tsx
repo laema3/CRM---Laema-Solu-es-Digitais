@@ -283,18 +283,51 @@ export const CaixaEntradaScreen: React.FC = () => {
 
   const nicheMeta = NICHE_META[activeCompany.niche];
 
-  // RBAC: Usuario only sees conversations from their sectors
+  const resolveContact = (contactId: string) => {
+    const existing = activeCompany.contacts.find((c) => c.id === contactId);
+    if (existing) return existing;
+    const digits = (contactId || '').replace(/\D/g, '');
+    const formattedPhone =
+      digits.startsWith('55') && digits.length === 13
+        ? `+55 ${digits.slice(2, 4)} ${digits.slice(4, 9)}-${digits.slice(9)}`
+        : digits.startsWith('55') && digits.length === 12
+        ? `+55 ${digits.slice(2, 4)} ${digits.slice(4, 8)}-${digits.slice(8)}`
+        : digits
+        ? `+${digits}`
+        : 'Contato WhatsApp';
+    return {
+      id: contactId || 'ct-fallback',
+      name: formattedPhone,
+      phone: formattedPhone,
+      address: 'Contato via WhatsApp',
+      nicheValue: 'Atendimento WhatsApp',
+      propertyType: 'WhatsApp',
+      tags: ['WhatsApp'],
+      assigneeId: '',
+      notes: '',
+      whatsappJid: digits ? `${digits}@s.whatsapp.net` : undefined,
+      source: 'whatsapp' as const,
+      createdAt: 'Hoje',
+    };
+  };
+
+  // RBAC: Master and Administrativo see all; attendants see conversations assigned to them, in their sector, or unassigned in queue
   const permittedConversations = useMemo(() => {
-    if (activeUser.role === 'master') return activeCompany.conversations;
-    return activeCompany.conversations.filter((c) =>
-      activeUser.sectorIds.includes(c.sectorId)
-    );
-  }, [activeCompany.conversations, activeUser]);
+    if (activeUser.role === 'master' || activeUser.role === 'administrativo') {
+      return activeCompany.conversations;
+    }
+    return activeCompany.conversations.filter((c) => {
+      if (c.assigneeId && c.assigneeId === activeUser.id) return true;
+      if (selectedConversationId && c.id === selectedConversationId) return true;
+      if (activeUser.sectorIds.includes(c.sectorId)) return true;
+      if (!c.assigneeId) return true;
+      return false;
+    });
+  }, [activeCompany.conversations, activeUser, selectedConversationId]);
 
   const filteredConversations = useMemo(() => {
     return permittedConversations.filter((conv) => {
-      const contact = activeCompany.contacts.find((c) => c.id === conv.contactId);
-      if (!contact) return false;
+      const contact = resolveContact(conv.contactId);
 
       const convChannel: ChannelType = conv.channel || contact.channel || 'whatsapp';
       if (channelFilter !== 'todos' && convChannel !== channelFilter) {
@@ -326,8 +359,8 @@ export const CaixaEntradaScreen: React.FC = () => {
       } else if (filterTab === 'fechadas') {
         if (conv.status !== 'finalizada') return false;
       } else {
-        // 'todas': hide finished unless explicitly selected or general active
-        if (conv.status === 'finalizada') return false;
+        // 'todas': hide finished unless explicitly selected
+        if (conv.status === 'finalizada' && conv.id !== selectedConversationId) return false;
       }
 
       if (searchTerm.trim()) {
@@ -347,6 +380,7 @@ export const CaixaEntradaScreen: React.FC = () => {
     filterTab,
     activeUser.id,
     searchTerm,
+    selectedConversationId,
   ]);
 
   const activeConversation = useMemo(() => {
@@ -359,9 +393,7 @@ export const CaixaEntradaScreen: React.FC = () => {
 
   const activeContact = useMemo(() => {
     if (!activeConversation) return null;
-    return (
-      activeCompany.contacts.find((c) => c.id === activeConversation.contactId) || null
-    );
+    return resolveContact(activeConversation.contactId);
   }, [activeConversation, activeCompany.contacts]);
 
   // Apply prefilled draft message from Follow-ups / Cobranças
@@ -662,8 +694,16 @@ export const CaixaEntradaScreen: React.FC = () => {
   const handleConfirmTransfer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConversation || !activeContact) return;
-    const targetSector = activeCompany.sectors.find((s) => s.id === transferSectorId);
     const targetAgent = activeCompany.users.find((u) => u.id === transferAssigneeId);
+    const resolvedSectorId =
+      targetAgent &&
+      targetAgent.role !== 'master' &&
+      targetAgent.sectorIds.length > 0 &&
+      !targetAgent.sectorIds.includes(transferSectorId)
+        ? targetAgent.sectorIds[0]
+        : transferSectorId || activeCompany.sectors[0]?.id || 'sec-fiscal';
+
+    const targetSector = activeCompany.sectors.find((s) => s.id === resolvedSectorId);
     const agentLabel = targetAgent ? targetAgent.name : 'Qualquer do setor';
 
     const sysMsg: ChatMessage = {
@@ -690,30 +730,51 @@ export const CaixaEntradaScreen: React.FC = () => {
       read: true,
     };
 
-    updateActiveCompany((comp) => ({
-      ...comp,
-      pendingTransferAlert: transferAssigneeId
-        ? {
-            userId: transferAssigneeId,
-            contactName: activeContact.name,
-            sectorName: targetSector?.name || 'Setor',
-            fromUser: activeUser.name,
-            conversationId: activeConversation.id,
-            timestamp: Date.now(),
-          }
-        : comp.pendingTransferAlert,
-      conversations: comp.conversations.map((c) =>
-        c.id === activeConversation.id
-          ? {
-              ...c,
-              sectorId: transferSectorId,
-              assigneeId: transferAssigneeId,
-              transfersCount: c.transfersCount + 1,
-              messages: [...c.messages, sysMsg, clientNoticeMsg],
-            }
-          : c
-      ),
-    }));
+    updateActiveCompany((comp) => {
+      const hasContactInList = comp.contacts.some((ct) => ct.id === activeContact.id);
+      const nextContacts = hasContactInList
+        ? comp.contacts.map((ct) =>
+            ct.id === activeContact.id && transferAssigneeId
+              ? { ...ct, assigneeId: transferAssigneeId }
+              : ct
+          )
+        : [
+            {
+              ...activeContact,
+              assigneeId: transferAssigneeId || activeContact.assigneeId || '',
+            },
+            ...comp.contacts,
+          ];
+
+      return {
+        ...comp,
+        contacts: nextContacts,
+        pendingTransferAlert: {
+          userId: transferAssigneeId || '',
+          contactName: activeContact.name,
+          sectorName: targetSector?.name || 'Setor',
+          fromUser: activeUser.name,
+          conversationId: activeConversation.id,
+          timestamp: Date.now(),
+        },
+        conversations: comp.conversations.map((c) =>
+          c.id === activeConversation.id
+            ? {
+                ...c,
+                status: 'aberta',
+                unanswered: true,
+                unreadCount: Math.max(c.unreadCount || 0, 1),
+                sectorId: resolvedSectorId,
+                assigneeId: transferAssigneeId,
+                transfersCount: c.transfersCount + 1,
+                lastMessage: clientNoticeText,
+                lastMessageTime: formatCurrentTime(),
+                messages: [...c.messages, sysMsg, clientNoticeMsg],
+              }
+            : c
+        ),
+      };
+    });
 
     // Dispatch real WhatsApp message to client if connected
     void sendWhatsAppMessage(activeContact.phone, clientNoticeText);
@@ -961,10 +1022,7 @@ export const CaixaEntradaScreen: React.FC = () => {
             </div>
           ) : (
             filteredConversations.map((conv) => {
-              const contact = activeCompany.contacts.find(
-                (c) => c.id === conv.contactId
-              );
-              if (!contact) return null;
+              const contact = resolveContact(conv.contactId);
               const isSelected = activeConversation?.id === conv.id;
               const primaryTag = contact.tags[0];
               const displayPhone = maskPhoneForRole(
@@ -1157,15 +1215,35 @@ export const CaixaEntradaScreen: React.FC = () => {
                   </select>
                   <select
                     value={transferAssigneeId}
-                    onChange={(e) => setTransferAssigneeId(e.target.value)}
+                    onChange={(e) => {
+                      const chosenId = e.target.value;
+                      setTransferAssigneeId(chosenId);
+                      if (chosenId) {
+                        const chosenUser = activeCompany.users.find((u) => u.id === chosenId);
+                        if (
+                          chosenUser &&
+                          chosenUser.role !== 'master' &&
+                          chosenUser.sectorIds.length > 0 &&
+                          !chosenUser.sectorIds.includes(transferSectorId)
+                        ) {
+                          setTransferSectorId(chosenUser.sectorIds[0]);
+                        }
+                      }
+                    }}
                     className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none"
                   >
                     <option value="">Qualquer do setor (fila)</option>
-                    {sectorAgents.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
-                      </option>
-                    ))}
+                    {activeCompany.users.map((u) => {
+                      const secNames = activeCompany.sectors
+                        .filter((s) => u.sectorIds.includes(s.id))
+                        .map((s) => s.name)
+                        .join(', ');
+                      return (
+                        <option key={u.id} value={u.id}>
+                          {u.name} {secNames ? `(${secNames})` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                   <input
                     type="text"

@@ -156,10 +156,15 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Compute pending counters
   const visibleConversations = useMemo(() => {
-    if (activeUser.role === 'master') return activeCompany.conversations;
-    return activeCompany.conversations.filter((c) =>
-      activeUser.sectorIds.includes(c.sectorId)
-    );
+    if (activeUser.role === 'master' || activeUser.role === 'administrativo') {
+      return activeCompany.conversations;
+    }
+    return activeCompany.conversations.filter((c) => {
+      if (c.assigneeId && c.assigneeId === activeUser.id) return true;
+      if (activeUser.sectorIds.includes(c.sectorId)) return true;
+      if (!c.assigneeId) return true;
+      return false;
+    });
   }, [activeCompany.conversations, activeUser]);
 
   const unreadInboxCount = useMemo(

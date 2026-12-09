@@ -232,71 +232,222 @@ const CrmContext = createContext<CrmContextValue | null>(null);
 
 const LEGACY_TEST_USER_IDS = new Set(['usr-juliana', 'usr-carlos', 'usr-fernanda']);
 
-function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): CompanyWorkspace {
-  const baseSectors = Array.isArray(rawComp.sectors) && rawComp.sectors.length > 0
-    ? [...rawComp.sectors]
-    : [...INITIAL_COMPANY.sectors];
+const CANONICAL_USER_ID_BY_EMAIL: Record<string, string> = {
+  'lazaro@lsguarato.com.br': 'usr-lazaro',
+  'rita@lsguarato.com.br': 'usr-1796837660320',
+  'ilania@lsguarato.com.br': 'usr-1796837797969',
+  'jaqueline@lsguarato.com.br': 'usr-1796837833211',
+  'alexandre@lsguarato.com.br': 'usr-1796837856357',
+  'aline@lsguarato.com.br': 'usr-1796837880811',
+  'luiz@lsguarato.com.br': 'usr-1796837908519',
+  'tatiane@lsguarato.com.br': 'usr-1796837959059',
+};
 
-  for (const seedSec of INITIAL_COMPANY.sectors) {
-    if (!baseSectors.some((s) => s.id === seedSec.id || s.name.toUpperCase() === seedSec.name.toUpperCase())) {
-      baseSectors.push(seedSec);
+const OLD_USER_ID_TO_CANONICAL: Record<string, string> = {
+  'usr-rita': 'usr-1796837660320',
+  'usr-ilania': 'usr-1796837797969',
+  'usr-jaqueline': 'usr-1796837833211',
+  'usr-alexandre': 'usr-1796837856357',
+  'usr-aline': 'usr-1796837880811',
+  'usr-luiz': 'usr-1796837908519',
+};
+
+function formatPhoneFromContactId(contactId: string): string {
+  const digits = contactId.replace(/\D/g, '');
+  if (digits.startsWith('55') && digits.length === 13) {
+    return `+55 ${digits.slice(2, 4)} ${digits.slice(4, 9)}-${digits.slice(9)}`;
+  }
+  if (digits.startsWith('55') && digits.length === 12) {
+    return `+55 ${digits.slice(2, 4)} ${digits.slice(4, 8)}-${digits.slice(8)}`;
+  }
+  return digits ? `+${digits}` : 'Contato WhatsApp';
+}
+
+function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): CompanyWorkspace {
+  // 1. Normalize sectors: unify any duplicate FISCAL sector (like sec-1796837591133) into sec-fiscal
+  const rawSectors = Array.isArray(rawComp.sectors) && rawComp.sectors.length > 0
+    ? rawComp.sectors
+    : INITIAL_COMPANY.sectors;
+
+  const baseSectors = [...INITIAL_COMPANY.sectors];
+  const sectorIdRemap = new Map<string, string>();
+  sectorIdRemap.set('sec-1796837591133', 'sec-fiscal');
+
+  for (const s of rawSectors) {
+    if (!s || !s.id) continue;
+    const matchByName = baseSectors.find(
+      (b) => b.name.trim().toUpperCase() === (s.name || '').trim().toUpperCase()
+    );
+    if (matchByName) {
+      if (s.id !== matchByName.id) {
+        sectorIdRemap.set(s.id, matchByName.id);
+      }
+    } else if (!baseSectors.some((b) => b.id === s.id)) {
+      baseSectors.push(s);
     }
   }
 
+  const validSectorIds = new Set(baseSectors.map((s) => s.id));
+  const normalizeSectorId = (secId?: string): string => {
+    if (!secId) return 'sec-fiscal';
+    if (sectorIdRemap.has(secId)) return sectorIdRemap.get(secId)!;
+    if (validSectorIds.has(secId)) return secId;
+    return 'sec-fiscal';
+  };
+
+  // 2. Deduplicate users by email / name and normalize their IDs & sectorIds
   const rawUsers = Array.isArray(rawComp.users) ? rawComp.users : [];
-  // Filter out the old DedetiMax test users (Juliana, Carlos, Fernanda)
   const cleanedUsers = rawUsers.filter(
     (u) => u && u.id && !LEGACY_TEST_USER_IDS.has(u.id)
   );
 
-  // Merge by email/id: keep existing custom users, and ensure all 7 LS Guarato users exist
-  const finalUsers: TeamUser[] = [...cleanedUsers];
-  for (const seedUser of INITIAL_COMPANY.users) {
-    const existingIdx = finalUsers.findIndex(
-      (u) =>
-        u.id === seedUser.id ||
-        u.email?.toLowerCase() === seedUser.email.toLowerCase() ||
-        u.name?.toLowerCase() === seedUser.name.toLowerCase()
-    );
-    if (existingIdx >= 0) {
-      // If it was Lázaro with old @dedetimax.com.br email, upgrade email and sectors
-      const existing = finalUsers[existingIdx];
-      if (seedUser.id === 'usr-lazaro') {
-        finalUsers[existingIdx] = {
-          ...seedUser,
-          ...existing,
-          email:
-            existing.email === 'lazaro@dedetimax.com.br'
-              ? seedUser.email
-              : existing.email || seedUser.email,
-          password: existing.password || seedUser.password,
-          role: 'master',
-          sectorIds: baseSectors.map((s) => s.id),
-          allowedSections: DEFAULT_MASTER_SECTIONS,
-        };
-      }
+  const userByEmailMap = new Map<string, TeamUser>();
+  for (const u of cleanedUsers) {
+    const emailKey = (u.email || u.name || u.id).trim().toLowerCase();
+    const canonicalId =
+      CANONICAL_USER_ID_BY_EMAIL[emailKey] ||
+      OLD_USER_ID_TO_CANONICAL[u.id] ||
+      u.id;
+    const normalizedUser: TeamUser = {
+      ...u,
+      id: canonicalId,
+    };
+    const existing = userByEmailMap.get(emailKey);
+    if (!existing) {
+      userByEmailMap.set(emailKey, normalizedUser);
     } else {
-      finalUsers.push(seedUser);
+      // Prefer the entry that has a custom password (not '123456')
+      const preferNew =
+        normalizedUser.password &&
+        normalizedUser.password !== '123456' &&
+        (!existing.password || existing.password === '123456');
+      userByEmailMap.set(emailKey, preferNew ? normalizedUser : existing);
     }
   }
 
-  const normalizedUsers = finalUsers.map((u) => ({
-    ...u,
-    allowedSections:
+  // Ensure all 8 core LS Guarato team members exist
+  for (const seedUser of INITIAL_COMPANY.users) {
+    const emailKey = seedUser.email.trim().toLowerCase();
+    const existing = userByEmailMap.get(emailKey);
+    if (existing) {
+      userByEmailMap.set(emailKey, {
+        ...seedUser,
+        ...existing,
+        id: seedUser.id,
+        email: seedUser.email,
+        password:
+          existing.password && existing.password !== '123456'
+            ? existing.password
+            : seedUser.password,
+        role: seedUser.id === 'usr-lazaro' ? 'master' : existing.role || seedUser.role,
+      });
+    } else {
+      userByEmailMap.set(emailKey, seedUser);
+    }
+  }
+
+  const normalizedUsers = Array.from(userByEmailMap.values()).map((u) => {
+    const mappedSectors =
       u.role === 'master'
-        ? DEFAULT_MASTER_SECTIONS
-        : u.allowedSections && u.allowedSections.length > 0
-        ? u.allowedSections
-        : DEFAULT_ATENDENTE_SECTIONS,
-  }));
+        ? baseSectors.map((s) => s.id)
+        : Array.from(
+            new Set(
+              (Array.isArray(u.sectorIds) && u.sectorIds.length > 0
+                ? u.sectorIds
+                : ['sec-fiscal']
+              ).map(normalizeSectorId)
+            )
+          );
+
+    return {
+      ...u,
+      sectorIds: mappedSectors,
+      allowedSections:
+        u.role === 'master'
+          ? DEFAULT_MASTER_SECTIONS
+          : u.allowedSections && u.allowedSections.length > 0
+          ? u.allowedSections
+          : DEFAULT_ATENDENTE_SECTIONS,
+    };
+  });
+
+  const validUserIds = new Set(normalizedUsers.map((u) => u.id));
+  const normalizeUserId = (uid?: string): string => {
+    if (!uid || LEGACY_TEST_USER_IDS.has(uid)) return '';
+    if (OLD_USER_ID_TO_CANONICAL[uid]) return OLD_USER_ID_TO_CANONICAL[uid];
+    if (validUserIds.has(uid)) return uid;
+    return '';
+  };
+
+  // 3. Normalize conversations (fix sectorIds, assigneeIds, and reopen legacy test-closed ones)
+  const needsContactZeroing =
+    !rawComp.contactsResetEpoch || rawComp.contactsResetEpoch < 2;
+  const needsConversationRepair =
+    !rawComp.contactsResetEpoch || rawComp.contactsResetEpoch < 3;
+
+  const rawConversations = Array.isArray(rawComp.conversations)
+    ? rawComp.conversations
+    : [];
+
+  const normalizedConversations: Conversation[] = rawConversations.map((conv) => {
+    const hadLegacyAssignee = Boolean(
+      conv.assigneeId && LEGACY_TEST_USER_IDS.has(conv.assigneeId)
+    );
+    const normAssignee = normalizeUserId(conv.assigneeId);
+    const assignedUser = normalizedUsers.find((u) => u.id === normAssignee);
+    let normSector = normalizeSectorId(conv.sectorId || 'sec-comercial');
+    if (
+      assignedUser &&
+      assignedUser.role !== 'master' &&
+      assignedUser.sectorIds.length > 0 &&
+      !assignedUser.sectorIds.includes(normSector)
+    ) {
+      normSector = assignedUser.sectorIds[0];
+    }
+
+    const shouldReopen =
+      (needsConversationRepair || hadLegacyAssignee) && conv.status === 'finalizada';
+
+    return {
+      ...conv,
+      sectorId: normSector,
+      assigneeId: normAssignee,
+      status: shouldReopen ? 'aberta' : conv.status,
+      unanswered: shouldReopen ? true : conv.unanswered,
+    };
+  });
+
+  // 4. Normalize contacts and ensure EVERY conversation has its contact record present!
+  const baseContacts: Contact[] = needsContactZeroing
+    ? []
+    : (Array.isArray(rawComp.contacts) ? [...rawComp.contacts] : []);
+
+  for (const conv of normalizedConversations) {
+    if (!conv.contactId) continue;
+    if (!baseContacts.some((c) => c.id === conv.contactId)) {
+      const formattedPhone = formatPhoneFromContactId(conv.contactId);
+      const digits = conv.contactId.replace(/\D/g, '');
+      baseContacts.push({
+        id: conv.contactId,
+        name: formattedPhone,
+        phone: formattedPhone,
+        address: 'Contato via WhatsApp',
+        nicheValue: 'Atendimento WhatsApp',
+        propertyType: 'WhatsApp',
+        tags: ['WhatsApp'],
+        assigneeId: conv.assigneeId || '',
+        notes: '',
+        whatsappJid: digits ? `${digits}@s.whatsapp.net` : undefined,
+        source: 'whatsapp',
+        createdAt: 'Hoje',
+      });
+    }
+  }
 
   const isLegacyName =
     !rawComp.name ||
     rawComp.name.includes('DedetiMax') ||
     rawComp.name.trim() === '';
-
-  const needsContactZeroing =
-    !rawComp.contactsResetEpoch || rawComp.contactsResetEpoch < 2;
 
   return {
     ...INITIAL_COMPANY,
@@ -304,8 +455,9 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     name: isLegacyName ? INITIAL_COMPANY.name : rawComp.name!,
     sectors: baseSectors,
     users: normalizedUsers,
-    contacts: needsContactZeroing ? [] : (rawComp.contacts || []),
-    contactsResetEpoch: Math.max(rawComp.contactsResetEpoch || 0, 2),
+    contacts: baseContacts,
+    conversations: normalizedConversations,
+    contactsResetEpoch: Math.max(rawComp.contactsResetEpoch || 0, 3),
     businessHours: rawComp.businessHours || INITIAL_COMPANY.businessHours,
   };
 }
@@ -321,8 +473,10 @@ function loadInitialState(): {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.company) {
         const upgradedCompany = upgradeToLSGuaratoWorkspace(parsed.company);
-        const validUserId = upgradedCompany.users.some((u) => u.id === parsed.activeUserId)
-          ? parsed.activeUserId
+        const mappedActiveId =
+          OLD_USER_ID_TO_CANONICAL[parsed.activeUserId] || parsed.activeUserId;
+        const validUserId = upgradedCompany.users.some((u) => u.id === mappedActiveId)
+          ? mappedActiveId
           : upgradedCompany.users[0]?.id || 'usr-lazaro';
 
         return {
@@ -411,7 +565,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // Merge remote workspace with local custom data so custom users are NEVER lost
+  // Merge remote workspace with local custom data so custom users and conversations are NEVER lost
   const applyRemoteWorkspace = (remoteCompany: CompanyWorkspace, remoteTs: number) => {
     if (!remoteCompany || !remoteCompany.id) return;
     if (remoteTs > 0 && remoteTs < lastRemoteUpdatedAtRef.current) return;
@@ -419,32 +573,45 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastRemoteUpdatedAtRef.current = remoteTs;
     }
 
-    const hadLegacyUsersInRemote =
-      Array.isArray(remoteCompany.users) &&
-      remoteCompany.users.some((u) => u && LEGACY_TEST_USER_IDS.has(u.id));
-    const hadOldPersonalContactsInRemote =
-      !remoteCompany.contactsResetEpoch || remoteCompany.contactsResetEpoch < 2;
+    const needsRemoteSchemaUpgrade =
+      !remoteCompany.contactsResetEpoch || remoteCompany.contactsResetEpoch < 3;
 
-    isApplyingRemoteRef.current = !(hadLegacyUsersInRemote || hadOldPersonalContactsInRemote);
+    isApplyingRemoteRef.current = !needsRemoteSchemaUpgrade;
     setActiveCompany((prev) => {
       const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
       const localUsers = Array.isArray(prev.users) ? prev.users : [];
 
-      const mergedUserMap = new Map<string, TeamUser>();
-      for (const u of remoteUsers) {
-        if (u && u.id && !LEGACY_TEST_USER_IDS.has(u.id)) {
-          mergedUserMap.set(u.id, u);
-        }
+      // Merge conversations so transfers or messages from remote always update local
+      const remoteConvs = Array.isArray(remoteCompany.conversations)
+        ? remoteCompany.conversations
+        : [];
+      const localConvs = Array.isArray(prev.conversations) ? prev.conversations : [];
+      const convMap = new Map<string, Conversation>();
+      for (const c of localConvs) {
+        if (c && c.id) convMap.set(c.id, c);
       }
-      for (const u of localUsers) {
-        if (u && u.id && !LEGACY_TEST_USER_IDS.has(u.id) && !mergedUserMap.has(u.id)) {
-          mergedUserMap.set(u.id, u);
+      for (const rc of remoteConvs) {
+        if (!rc || !rc.id) continue;
+        const lc = convMap.get(rc.id);
+        if (!lc) {
+          convMap.set(rc.id, rc);
+        } else {
+          // Prefer whichever has more transfers or more messages, or remote if equal (since remote just updated!)
+          const remoteMsgLen = Array.isArray(rc.messages) ? rc.messages.length : 0;
+          const localMsgLen = Array.isArray(lc.messages) ? lc.messages.length : 0;
+          if (
+            (rc.transfersCount || 0) >= (lc.transfersCount || 0) ||
+            remoteMsgLen >= localMsgLen
+          ) {
+            convMap.set(rc.id, rc);
+          }
         }
       }
 
       return upgradeToLSGuaratoWorkspace({
         ...remoteCompany,
-        users: Array.from(mergedUserMap.values()),
+        users: [...remoteUsers, ...localUsers],
+        conversations: Array.from(convMap.values()),
         businessHours:
           remoteCompany.businessHours || prev.businessHours || INITIAL_COMPANY.businessHours,
       });
@@ -456,16 +623,21 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const compRef = doc(db, 'companies', 'dedetimax');
 
-    // 1. Also check server-side /api/workspace on startup
-    fetch('/api/workspace')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (res && res.workspace && res.workspace.id) {
-          applyRemoteWorkspace(res.workspace, Number(res.updatedAt) || 0);
-          hasLoadedRemoteRef.current = true;
-        }
-      })
-      .catch(() => {});
+    const fetchWorkspaceFromServer = () => {
+      fetch('/api/workspace', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res) => {
+          if (res && res.workspace && res.workspace.id) {
+            applyRemoteWorkspace(res.workspace, Number(res.updatedAt) || 0);
+            hasLoadedRemoteRef.current = true;
+          }
+        })
+        .catch(() => {});
+    };
+
+    // 1. Check server-side /api/workspace immediately and poll every 3s across all computers
+    fetchWorkspaceFromServer();
+    const pollTimer = window.setInterval(fetchWorkspaceFromServer, 3000);
 
     // 2. Real-time Firestore listener across all 7 computers (works across all deploys and instances)
     const unsub = onSnapshot(
@@ -504,7 +676,10 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     );
 
-    return () => unsub();
+    return () => {
+      window.clearInterval(pollTimer);
+      unsub();
+    };
   }, []);
 
   // Push local state changes to Firestore + Server ONLY after initial remote load completes
@@ -1498,15 +1673,21 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastAutoSyncedContactsCountRef.current = response.total;
 
       setActiveCompany((comp) => {
+        const activeConvContactIds = new Set(
+          comp.conversations.map((cv) => cv.contactId)
+        );
+        const keptConvContacts = comp.contacts.filter((c) =>
+          activeConvContactIds.has(c.id)
+        );
         const merged = mergeWhatsAppContactsIntoList(
-          [],
+          keptConvContacts,
           response.contacts,
           comp.users[0]?.id || ''
         );
         return {
           ...comp,
           contacts: merged.contacts,
-          contactsResetEpoch: Math.max(comp.contactsResetEpoch || 2, 2) + 1,
+          contactsResetEpoch: Math.max(comp.contactsResetEpoch || 3, 3) + 1,
         };
       });
 
@@ -1516,12 +1697,16 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error: response.ok ? undefined : response.error,
       };
     } catch {
-      // Even if server call failed, clear local/cloud contacts
-      setActiveCompany((comp) => ({
-        ...comp,
-        contacts: [],
-        contactsResetEpoch: Math.max(comp.contactsResetEpoch || 2, 2) + 1,
-      }));
+      setActiveCompany((comp) => {
+        const activeConvContactIds = new Set(
+          comp.conversations.map((cv) => cv.contactId)
+        );
+        return {
+          ...comp,
+          contacts: comp.contacts.filter((c) => activeConvContactIds.has(c.id)),
+          contactsResetEpoch: Math.max(comp.contactsResetEpoch || 3, 3) + 1,
+        };
+      });
       return {
         total: 0,
         resynced: false,
