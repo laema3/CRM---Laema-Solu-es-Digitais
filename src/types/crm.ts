@@ -242,6 +242,7 @@ export interface Conversation {
   channel?: ChannelType;
   sectorId: string;
   assigneeId: string; // empty string = fila / qualquer do setor
+  claimedByAssignee?: boolean;
   status: 'aberta' | 'aguardando' | 'finalizada';
   unreadCount: number;
   unanswered: boolean;

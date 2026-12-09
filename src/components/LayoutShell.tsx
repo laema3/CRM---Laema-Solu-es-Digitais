@@ -33,6 +33,7 @@ import { SectionId, isSectionAllowedForUser } from '../types/crm';
 export interface NavItemDef {
   id: SectionId;
   label: string;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   dotColor: string;
   badgeBg?: string;
   masterOnly?: boolean;
@@ -42,38 +43,45 @@ export const NAV_ITEMS: NavItemDef[] = [
   {
     id: 'painel',
     label: 'Painel',
+    icon: LayoutDashboard,
     dotColor: '#3B82F6',
   },
   {
     id: 'caixa',
     label: 'Caixa de entrada',
+    icon: MessageSquare,
     dotColor: '#16A34A',
     badgeBg: '#15803D',
   },
   {
     id: 'chatbot',
     label: 'Atendimento automático',
+    icon: Bot,
     dotColor: '#8B5CF6',
   },
   {
     id: 'followups',
     label: 'Follow-ups',
+    icon: CalendarClock,
     dotColor: '#EA580C',
     badgeBg: '#9A3412',
   },
   {
     id: 'funil',
     label: 'Funil de vendas',
+    icon: Kanban,
     dotColor: '#A855F7',
   },
   {
     id: 'contatos',
     label: 'Contatos',
+    icon: Users,
     dotColor: '#06B6D4',
   },
   {
     id: 'cobrancas',
     label: 'Cobranças',
+    icon: CreditCard,
     dotColor: '#EF4444',
     badgeBg: '#991B1B',
     masterOnly: true,
@@ -81,30 +89,35 @@ export const NAV_ITEMS: NavItemDef[] = [
   {
     id: 'relatorios',
     label: 'Relatórios',
+    icon: BarChart3,
     dotColor: '#EC4899',
     masterOnly: true,
   },
   {
     id: 'setores',
     label: 'Setores e usuários',
+    icon: UsersRound,
     dotColor: '#EAB308',
     masterOnly: true,
   },
   {
     id: 'whatsapp',
     label: 'Conexão WhatsApp',
+    icon: Smartphone,
     dotColor: '#10B981',
     masterOnly: true,
   },
   {
     id: 'configuracoes',
     label: 'Configurações',
+    icon: Settings,
     dotColor: '#64748B',
     masterOnly: true,
   },
   {
     id: 'redes_sociais',
     label: 'Painel Laema (admin)',
+    icon: Share2,
     dotColor: '#14B8A6',
     masterOnly: true,
   },
@@ -356,6 +369,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
           visibleNavItems.map((item) => {
             const isActive = activeSection === item.id;
             const badge = getBadgeCount(item.id);
+            const Icon = item.icon;
 
             return (
               <button
@@ -368,9 +382,9 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                     : 'text-slate-700 hover:bg-slate-100/70 hover:text-slate-900 font-medium'
                 }`}
               >
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: item.dotColor }}
+                <Icon
+                  className="w-4 h-4 shrink-0"
+                  style={{ color: item.dotColor }}
                 />
                 <span className="truncate flex-1 text-left">{item.label}</span>
                 {badge > 0 && (

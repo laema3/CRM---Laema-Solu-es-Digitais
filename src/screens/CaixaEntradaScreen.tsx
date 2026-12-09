@@ -548,10 +548,20 @@ export const CaixaEntradaScreen: React.FC = () => {
     }));
   };
 
+  const isConversationClaimedByMe = Boolean(
+    activeConversation &&
+      activeConversation.assigneeId === activeUser.id &&
+      activeConversation.claimedByAssignee === true
+  );
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = messageInput.trim();
     if (!text || !activeConversation) return;
+    if (!isConversationClaimedByMe) {
+      showToast('Clique em "Assumir conversa" para habilitar o envio de mensagens.', 'warning');
+      return;
+    }
 
     // Resolve exact shortcut match automatically
     const exactShortcut = activeCompany.quickReplies.find(
@@ -630,6 +640,10 @@ export const CaixaEntradaScreen: React.FC = () => {
     file: File
   ) => {
     if (!activeConversation) return;
+    if (!isConversationClaimedByMe) {
+      showToast('Clique em "Assumir conversa" para enviar anexos.', 'warning');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (e) => {
       const dataUrl = e.target?.result as string;
@@ -770,6 +784,7 @@ export const CaixaEntradaScreen: React.FC = () => {
                 unreadCount: Math.max(c.unreadCount || 0, 1),
                 sectorId: resolvedSectorId,
                 assigneeId: transferAssigneeId,
+                claimedByAssignee: false,
                 transfersCount: c.transfersCount + 1,
                 lastMessage: clientNoticeText,
                 lastMessageTime: formatCurrentTime(),
@@ -823,6 +838,7 @@ export const CaixaEntradaScreen: React.FC = () => {
               ...c,
               status: nextStatus,
               unanswered: false,
+              claimedByAssignee: false,
               messages: [...c.messages, sysMsg],
             }
           : c
@@ -847,7 +863,7 @@ export const CaixaEntradaScreen: React.FC = () => {
 
   const handleClaimConversation = () => {
     if (!activeConversation || !activeContact) return;
-    if (activeConversation.assigneeId === activeUser.id) {
+    if (isConversationClaimedByMe) {
       showToast('Você já é o responsável por esta conversa.', 'info');
       return;
     }
@@ -866,7 +882,9 @@ export const CaixaEntradaScreen: React.FC = () => {
         c.id === activeConversation.id
           ? {
               ...c,
+              status: 'aberta',
               assigneeId: activeUser.id,
+              claimedByAssignee: true,
               messages: [...c.messages, sysMsg],
             }
           : c
@@ -1134,14 +1152,14 @@ export const CaixaEntradaScreen: React.FC = () => {
                       type="button"
                       onClick={handleClaimConversation}
                       className={`border px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                        activeConversation.assigneeId === activeUser.id
+                        isConversationClaimedByMe
                           ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                           : 'border-emerald-300 bg-[#DCFCE7] hover:bg-emerald-200 text-emerald-900'
                       }`}
                       title="Assumir esta conversa"
                     >
                       <UserCheck className="w-3.5 h-3.5 text-emerald-700" />
-                      {activeConversation.assigneeId === activeUser.id ? 'Atendido por mim' : 'Assumir conversa'}
+                      {isConversationClaimedByMe ? 'Atendido por mim' : 'Assumir conversa'}
                     </button>
                     <button
                       type="button"
@@ -1523,174 +1541,223 @@ export const CaixaEntradaScreen: React.FC = () => {
                 </div>
               )}
 
-              {/* Clickable Quick Reply Chips */}
+              {/* Clickable Quick Reply Chips (Disabled until conversation is claimed) */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 <span className="text-[11px] text-slate-400 shrink-0">Rápidas:</span>
                 {activeCompany.quickReplies.map((qr) => (
                   <button
                     key={qr.id}
                     type="button"
-                    onClick={() => setMessageInput(qr.content)}
-                    className="px-2 py-1 text-[11px] font-medium rounded-md bg-slate-100 hover:bg-purple-50 hover:text-[#6D28D9] text-slate-700 transition-colors whitespace-nowrap shrink-0"
+                    disabled={!isConversationClaimedByMe}
+                    onClick={() => {
+                      if (!isConversationClaimedByMe) return;
+                      setMessageInput(qr.content);
+                    }}
+                    className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      isConversationClaimedByMe
+                        ? 'bg-slate-100 hover:bg-purple-50 hover:text-[#6D28D9] text-slate-700'
+                        : 'bg-slate-100/70 text-slate-400 cursor-not-allowed opacity-60'
+                    }`}
                   >
                     {qr.shortcut}
                   </button>
                 ))}
               </div>
 
-              {/* Assumir conversa banner / button if assigned to another user */}
-              {activeConversation && activeConversation.assigneeId && activeConversation.assigneeId !== activeUser.id ? (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-between gap-3 text-xs text-amber-900">
+              {/* Assumir conversa banner whenever the chat is not yet claimed by the logged-in user */}
+              {activeConversation && !isConversationClaimedByMe && (
+                <div
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-3 text-xs ${
+                    activeConversation.assigneeId && activeConversation.assigneeId !== activeUser.id
+                      ? 'bg-amber-50 border-amber-200/80 text-amber-900'
+                      : 'bg-purple-50 border-purple-200/80 text-purple-950'
+                  }`}
+                >
                   <div>
-                    <span className="font-semibold">Conversa em atendimento por:</span>{' '}
-                    <span className="font-bold underline">
-                      {activeCompany.users.find((u) => u.id === activeConversation.assigneeId)?.name || 'Outro atendente'}
-                    </span>
-                    <p className="text-[11px] text-amber-800/90 mt-0.5">
-                      Somente o responsável atual pode responder ou você pode assumir este atendimento.
-                    </p>
+                    {activeConversation.assigneeId && activeConversation.assigneeId !== activeUser.id ? (
+                      <>
+                        <span className="font-semibold">Conversa em atendimento por:</span>{' '}
+                        <span className="font-bold underline">
+                          {activeCompany.users.find((u) => u.id === activeConversation.assigneeId)?.name || 'Outro atendente'}
+                        </span>
+                        <p className="text-[11px] text-amber-800/90 mt-0.5">
+                          O chat está desabilitado. Clique em &ldquo;Assumir conversa&rdquo; para responder este cliente.
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-semibold">Chat desabilitado até assumir o atendimento</span>
+                        <p className="text-[11px] text-purple-800/90 mt-0.5">
+                          Clique em &ldquo;Assumir conversa&rdquo; para liberar o campo de mensagens e responder este cliente.
+                        </p>
+                      </>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={handleClaimConversation}
-                    className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-2xs whitespace-nowrap shrink-0 transition-colors"
+                    className={`px-3.5 py-2 rounded-lg text-white font-bold text-xs shadow-2xs whitespace-nowrap shrink-0 transition-colors ${
+                      activeConversation.assigneeId && activeConversation.assigneeId !== activeUser.id
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-[#6D28D9] hover:bg-[#5B21B6]'
+                    }`}
                   >
                     Assumir conversa
                   </button>
                 </div>
-              ) : null}
+              )}
 
-              {/* Message Form (Disabled if owned by another user) */}
-              {activeConversation && activeConversation.assigneeId && activeConversation.assigneeId !== activeUser.id ? (
-                <div className="p-3 bg-slate-100 rounded-lg text-center text-xs text-slate-500 font-medium">
-                  Clique em &ldquo;Assumir conversa&rdquo; acima para poder enviar mensagens para este cliente.
-                </div>
-              ) : (
-                <form onSubmit={handleSendMessage} className="flex items-center gap-2">
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setAttachMenuOpen((v) => !v)}
-                      className="p-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-                      aria-label="Anexar arquivo"
-                      title="Anexar imagem, vídeo, áudio ou PDF"
-                    >
-                      <Paperclip className="w-4 h-4" />
-                    </button>
+              {/* Message Form (Always visible, disabled until user clicks Assumir conversa) */}
+              <form onSubmit={handleSendMessage} className="flex items-center gap-2">
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={!isConversationClaimedByMe}
+                    onClick={() => {
+                      if (!isConversationClaimedByMe) return;
+                      setAttachMenuOpen((v) => !v);
+                    }}
+                    className={`p-2.5 rounded-lg border transition-colors ${
+                      isConversationClaimedByMe
+                        ? 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                        : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-60'
+                    }`}
+                    aria-label="Anexar arquivo"
+                    title={
+                      isConversationClaimedByMe
+                        ? 'Anexar imagem, vídeo, áudio ou PDF'
+                        : 'Assuma a conversa para anexar arquivos'
+                    }
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
 
-                    {/* Hidden File Inputs */}
-                    <input
-                      id="file-input-image"
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleRealFileSelected('image', file);
-                        e.target.value = '';
-                      }}
-                    />
-                    <input
-                      id="file-input-video"
-                      type="file"
-                      accept="video/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleRealFileSelected('video', file);
-                        e.target.value = '';
-                      }}
-                    />
-                    <input
-                      id="file-input-audio"
-                      type="file"
-                      accept="audio/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleRealFileSelected('audio', file);
-                        e.target.value = '';
-                      }}
-                    />
-                    <input
-                      id="file-input-pdf"
-                      type="file"
-                      accept=".pdf,.doc,.docx,.xls,.xlsx,.txt"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleRealFileSelected('pdf', file);
-                        e.target.value = '';
-                      }}
-                    />
-
-                    {attachMenuOpen && (
-                      <div className="absolute bottom-full left-0 mb-2 w-48 bg-white border border-slate-200 rounded-[10px] shadow-lg py-1 z-30">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            document.getElementById('file-input-image')?.click();
-                          }}
-                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <ImageIcon className="w-4 h-4 text-sky-600" />
-                          Escolher imagem...
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            document.getElementById('file-input-video')?.click();
-                          }}
-                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <Film className="w-4 h-4 text-purple-600" />
-                          Escolher vídeo...
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            document.getElementById('file-input-audio')?.click();
-                          }}
-                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <Mic className="w-4 h-4 text-emerald-600" />
-                          Escolher áudio...
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            document.getElementById('file-input-pdf')?.click();
-                          }}
-                          className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <FileText className="w-4 h-4 text-red-600" />
-                          Escolher documento...
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
+                  {/* Hidden File Inputs */}
                   <input
-                    type="text"
-                    value={messageInput}
-                    onChange={(e) => setMessageInput(e.target.value)}
-                    placeholder="Digite uma mensagem ou / para respostas rápidas..."
-                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/25 focus:border-[#6D28D9]"
+                    id="file-input-image"
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleRealFileSelected('image', file);
+                      e.target.value = '';
+                    }}
+                  />
+                  <input
+                    id="file-input-video"
+                    type="file"
+                    accept="video/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleRealFileSelected('video', file);
+                      e.target.value = '';
+                    }}
+                  />
+                  <input
+                    id="file-input-audio"
+                    type="file"
+                    accept="audio/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleRealFileSelected('audio', file);
+                      e.target.value = '';
+                    }}
+                  />
+                  <input
+                    id="file-input-pdf"
+                    type="file"
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleRealFileSelected('pdf', file);
+                      e.target.value = '';
+                    }}
                   />
 
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium transition-colors shrink-0"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span className="hidden sm:inline">Enviar</span>
-                  </button>
-                </form>
-              )}
+                  {attachMenuOpen && isConversationClaimedByMe && (
+                    <div className="absolute bottom-full left-0 mb-2 w-48 bg-white border border-slate-200 rounded-[10px] shadow-lg py-1 z-30">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          document.getElementById('file-input-image')?.click();
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <ImageIcon className="w-4 h-4 text-sky-600" />
+                        Escolher imagem...
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          document.getElementById('file-input-video')?.click();
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <Film className="w-4 h-4 text-purple-600" />
+                        Escolher vídeo...
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          document.getElementById('file-input-audio')?.click();
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <Mic className="w-4 h-4 text-emerald-600" />
+                        Escolher áudio...
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          document.getElementById('file-input-pdf')?.click();
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <FileText className="w-4 h-4 text-red-600" />
+                        Escolher documento...
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  disabled={!isConversationClaimedByMe}
+                  value={messageInput}
+                  onChange={(e) => setMessageInput(e.target.value)}
+                  placeholder={
+                    isConversationClaimedByMe
+                      ? 'Digite uma mensagem ou / para respostas rápidas...'
+                      : 'Clique em "Assumir conversa" para habilitar o chat...'
+                  }
+                  className={`flex-1 rounded-lg border px-3.5 py-2 text-sm focus:outline-none ${
+                    isConversationClaimedByMe
+                      ? 'border-slate-300 text-slate-900 bg-white focus:ring-2 focus:ring-[#6D28D9]/25 focus:border-[#6D28D9]'
+                      : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                  }`}
+                />
+
+                <button
+                  type="submit"
+                  disabled={!isConversationClaimedByMe}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition-colors shrink-0 ${
+                    isConversationClaimedByMe
+                      ? 'bg-[#6D28D9] hover:bg-[#5B21B6] text-white'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  <Send className="w-4 h-4" />
+                  <span className="hidden sm:inline">Enviar</span>
+                </button>
+              </form>
             </div>
           </>
         )}
