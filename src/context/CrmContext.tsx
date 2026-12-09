@@ -325,6 +325,21 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [waContactsCount, setWaContactsCount] = useState<number>(0);
   const [metaStatus, setMetaStatus] = useState<MetaStatusResponse | null>(null);
 
+  // Ensure shared Firestore workspace (companies/dedetimax) exists on startup
+  useEffect(() => {
+    const compRef = doc(db, 'companies', 'dedetimax');
+    getDoc(compRef)
+      .then((snap) => {
+        if (!snap.exists()) {
+          setDoc(compRef, {
+            companyWorkspace: JSON.stringify(INITIAL_COMPANY),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   // Real-time multi-computer sync via Firestore (companies/dedetimax)
   useEffect(() => {
     const compRef = doc(db, 'companies', 'dedetimax');
