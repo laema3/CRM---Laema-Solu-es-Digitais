@@ -91,12 +91,13 @@ export async function disconnectWhatsApp(): Promise<BaileysStatusResponse> {
 export async function sendWhatsAppMessage(
   phone: string,
   text: string,
-  jid?: string
+  jid?: string,
+  dedupeKey?: string
 ): Promise<{ ok: boolean; jid?: string; phone?: string; error?: string }> {
   const res = await fetch('/api/whatsapp/send', {
     method: 'POST',
     headers: POST_HEADERS,
-    body: JSON.stringify({ phone, text, jid }),
+    body: JSON.stringify({ phone, text, jid, dedupeKey }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;

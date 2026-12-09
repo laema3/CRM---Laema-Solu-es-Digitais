@@ -28,7 +28,12 @@ import {
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { NICHE_META } from '../data/seedData';
-import { SectionId, isSectionAllowedForUser } from '../types/crm';
+import {
+  SectionId,
+  getMenuSectionLabel,
+  isSectionAllowedForUser,
+  isSectionEnabledForCompany,
+} from '../types/crm';
 
 export interface NavItemDef {
   id: SectionId;
@@ -207,8 +212,21 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const visibleNavItems = useMemo(() => {
-    return NAV_ITEMS.filter((item) => isSectionAllowedForUser(activeUser, item.id));
-  }, [activeUser]);
+    return NAV_ITEMS.filter(
+      (item) =>
+        isSectionEnabledForCompany(activeCompany, item.id) &&
+        isSectionAllowedForUser(activeUser, item.id)
+    );
+  }, [activeCompany, activeUser]);
+
+  useEffect(() => {
+    if (
+      visibleNavItems.length > 0 &&
+      !visibleNavItems.some((item) => item.id === activeSection)
+    ) {
+      setActiveSection(visibleNavItems[0].id);
+    }
+  }, [visibleNavItems, activeSection, setActiveSection]);
 
   const getBadgeCount = (id: SectionId): number => {
     if (id === 'caixa') return unreadInboxCount;
@@ -386,7 +404,9 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   className="w-4 h-4 shrink-0"
                   style={{ color: item.dotColor }}
                 />
-                <span className="truncate flex-1 text-left">{item.label}</span>
+                <span className="truncate flex-1 text-left">
+                  {getMenuSectionLabel(item.id, activeCompany.customMenuLabels)}
+                </span>
                 {badge > 0 && (
                   <span
                     className={`tabular-nums text-xs font-bold px-2 py-0.5 rounded-full text-white shrink-0 leading-none ${

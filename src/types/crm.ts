@@ -168,6 +168,29 @@ export const DEFAULT_ATENDENTE_SECTIONS: SectionId[] = [
   'setores',
 ];
 
+export const PROTECTED_MENU_SECTIONS: SectionId[] = ['configuracoes', 'setores'];
+
+export const getMenuSectionLabel = (
+  sectionId: SectionId,
+  customLabels?: Partial<Record<SectionId, string>>
+): string => {
+  const custom = customLabels?.[sectionId]?.trim();
+  if (custom) return custom;
+  return ALL_MENU_SECTIONS.find((s) => s.id === sectionId)?.label || sectionId;
+};
+
+export const isSectionEnabledForCompany = (
+  company?: { disabledSections?: SectionId[] } | null,
+  sectionId?: SectionId | null
+): boolean => {
+  if (!sectionId) return false;
+  if (PROTECTED_MENU_SECTIONS.includes(sectionId)) return true;
+  if (!company?.disabledSections || !Array.isArray(company.disabledSections)) {
+    return true;
+  }
+  return !company.disabledSections.includes(sectionId);
+};
+
 export const isSectionAllowedForUser = (
   user?: TeamUser | null,
   sectionId?: SectionId | null
@@ -450,4 +473,6 @@ export interface CompanyWorkspace {
     timestamp: number;
   };
   contactsResetEpoch?: number;
+  disabledSections?: SectionId[];
+  customMenuLabels?: Partial<Record<SectionId, string>>;
 }

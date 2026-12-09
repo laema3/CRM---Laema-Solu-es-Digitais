@@ -1114,19 +1114,29 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             );
           }
 
-          // Automatic out-of-hours reply when outside configured business hours (60m cooldown per number)
+          // Automatic replies: Out-of-hours, Welcome/Initial Menu, and Chatbot Option replies
+          // Always logged directly into the agent's chat thread so attendants track everything in real time
           const hoursEval = evaluateBusinessHours(currentComp.businessHours);
+          const menuLines = currentComp.chatbot.options
+            .map((o) => `*${o.number}* – ${o.label}`)
+            .join('\n');
+          const trimmedIncoming = (msg.text || '').trim();
+          const isClaimedByHuman = Boolean(existingNotifConv?.claimedByAssignee);
+
+          let autoReplyText: string | null = null;
+          let autoReplySenderName = 'Atendimento automático';
+          let autoReplyDedupeKey = '';
+          let autoRouteSectorId: string | undefined;
+
           if (
             !hoursEval.isOpen &&
             currentComp.businessHours.outOfHoursEnabled
           ) {
+            const oohCooldownKey = `ooh:${normalizedIncomingKey}`;
             const lastSentAt =
-              autoReplyCooldownRef.current.get(normalizedIncomingKey) || 0;
+              autoReplyCooldownRef.current.get(oohCooldownKey) || 0;
             if (Date.now() - lastSentAt > 60 * 60 * 1000) {
-              autoReplyCooldownRef.current.set(
-                normalizedIncomingKey,
-                Date.now()
-              );
+              autoReplyCooldownRef.current.set(oohCooldownKey, Date.now());
               const absenceText = interpolateTemplate(
                 currentComp.businessHours.outOfHoursMessage,
                 {
@@ -1134,16 +1144,113 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   horario_retorno: hoursEval.nextOpeningLabel,
                 }
               );
-              const menuLines = currentComp.chatbot.options
-                .map((o) => `*${o.number}* – ${o.label}`)
-                .join('\n');
-              const finalAutoReply =
+              autoReplyText =
                 currentComp.businessHours.includeMenuOutOfHours && menuLines
                   ? `${absenceText}\n\n${menuLines}`
                   : absenceText;
-
-              void sendWhatsAppMessage(msg.phone, finalAutoReply, replyJid);
+              autoReplySenderName = 'Atendimento automático (Fora de horário)';
+              autoReplyDedupeKey = `auto-ooh-${msg.id}`;
             }
+          } else if (!isClaimedByHuman) {
+            // Check if client replied with a chatbot menu option number
+            const matchedOption = currentComp.chatbot.options.find(
+              (o) => String(o.number) === trimmedIncoming
+            );
+            if (matchedOption) {
+              autoReplyText = matchedOption.replyText;
+              autoReplySenderName = 'Atendimento automático';
+              autoReplyDedupeKey = `auto-opt-${msg.id}`;
+              if (
+                matchedOption.action === 'enviar_setor' &&
+                matchedOption.targetSectorId
+              ) {
+                autoRouteSectorId = matchedOption.targetSectorId;
+              }
+            } else {
+              const hasOnlineAgent = currentComp.users.some(
+                (u) => u.status === 'online'
+              );
+              const shouldSendWelcome =
+                currentComp.chatbot.trigger === 'sempre' ||
+                (currentComp.chatbot.trigger === 'sem_atendente' &&
+                  !hasOnlineAgent);
+
+              if (shouldSendWelcome && currentComp.chatbot.welcomeMessage?.trim()) {
+                const welcomeCooldownKey = `welcome:${normalizedIncomingKey}`;
+                const lastWelcomeAt =
+                  autoReplyCooldownRef.current.get(welcomeCooldownKey) || 0;
+                if (Date.now() - lastWelcomeAt > 60 * 60 * 1000) {
+                  autoReplyCooldownRef.current.set(
+                    welcomeCooldownKey,
+                    Date.now()
+                  );
+                  const welcomeText = interpolateTemplate(
+                    currentComp.chatbot.welcomeMessage,
+                    {
+                      empresa: currentComp.name,
+                      horario_retorno: hoursEval.nextOpeningLabel,
+                    }
+                  );
+                  autoReplyText = menuLines
+                    ? `${welcomeText}\n\n${menuLines}`
+                    : welcomeText;
+                  autoReplySenderName = 'Atendimento automático (Boas-vindas)';
+                  autoReplyDedupeKey = `auto-welcome-${msg.id}`;
+                }
+              }
+            }
+          }
+
+          if (autoReplyText) {
+            const finalTextToSend = autoReplyText;
+            const autoChatMsg = {
+              id: `wa-auto-${msg.id}`,
+              sender: 'agent' as const,
+              senderName: autoReplySenderName,
+              type: 'text' as const,
+              text: finalTextToSend,
+              timestamp: timeStr,
+              read: true,
+            };
+
+            setActiveCompany((comp) => ({
+              ...comp,
+              conversations: comp.conversations.map((c) => {
+                const isTarget =
+                  c.id === resolvedConvIdForNotif ||
+                  c.id === `conv-wa-${deterministicKey}` ||
+                  (Boolean(normalizedIncomingKey) &&
+                    phoneMatchKey(
+                      comp.contacts.find((ct) => ct.id === c.contactId)?.phone ||
+                        c.contactId ||
+                        ''
+                    ) === normalizedIncomingKey);
+                if (!isTarget) return c;
+                const alreadyLogged = c.messages.some(
+                  (m) => m.id === autoChatMsg.id
+                );
+                return {
+                  ...c,
+                  sectorId: autoRouteSectorId || c.sectorId,
+                  lastMessage: finalTextToSend,
+                  lastMessageTime: timeStr,
+                  messages: alreadyLogged
+                    ? c.messages
+                    : [...c.messages, autoChatMsg],
+                };
+              }),
+              whatsapp: {
+                ...comp.whatsapp,
+                messagesToday: comp.whatsapp.messagesToday + 1,
+              },
+            }));
+
+            void sendWhatsAppMessage(
+              msg.phone,
+              finalTextToSend,
+              replyJid,
+              autoReplyDedupeKey
+            );
           }
         }
 
@@ -1514,6 +1621,34 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   horario_retorno: hoursEval.nextOpeningLabel,
                 }
               );
+              const autoMetaMsg = {
+                id: `meta-auto-${msg.id}`,
+                sender: 'agent' as const,
+                senderName: 'Atendimento automático (Fora de horário)',
+                type: 'text' as const,
+                text: absenceText,
+                timestamp: timeStr,
+                read: true,
+              };
+              setActiveCompany((comp) => ({
+                ...comp,
+                conversations: comp.conversations.map((c) => {
+                  const ct = comp.contacts.find((x) => x.id === c.contactId);
+                  if (
+                    ct?.channel === msg.channel &&
+                    ct?.externalRecipientId === msg.senderId
+                  ) {
+                    const already = c.messages.some((m) => m.id === autoMetaMsg.id);
+                    return {
+                      ...c,
+                      lastMessage: absenceText,
+                      lastMessageTime: timeStr,
+                      messages: already ? c.messages : [...c.messages, autoMetaMsg],
+                    };
+                  }
+                  return c;
+                }),
+              }));
               void sendMetaMessage(msg.channel, msg.senderId, absenceText);
             }
           }

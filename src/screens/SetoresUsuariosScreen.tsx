@@ -25,6 +25,7 @@ import {
   SectionId,
   TeamUser,
   UserRole,
+  getMenuSectionLabel,
   isSectionAllowedForUser,
 } from '../types/crm';
 import { getInitials } from '../utils/crmHelpers';
@@ -572,9 +573,8 @@ export const SetoresUsuariosScreen: React.FC = () => {
                       <td className="py-3 px-4 text-xs">
                         <span
                           title={allowed
-                            .map(
-                              (id) =>
-                                ALL_MENU_SECTIONS.find((s) => s.id === id)?.label || id
+                            .map((id) =>
+                              getMenuSectionLabel(id, activeCompany.customMenuLabels)
                             )
                             .join(', ')}
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-help ${
@@ -999,7 +999,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                               style={{ backgroundColor: sec.dotColor }}
                             />
                             <span className="text-xs font-semibold text-slate-900 truncate">
-                              {sec.label}
+                              {getMenuSectionLabel(sec.id, activeCompany.customMenuLabels)}
                             </span>
                             <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded bg-slate-100 text-slate-500 ml-auto shrink-0">
                               {sec.category}

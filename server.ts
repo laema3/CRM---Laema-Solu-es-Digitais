@@ -1491,11 +1491,30 @@ async function bootstrap(): Promise<void> {
       }
 
       const body = req.body as
-        | { phone?: unknown; jid?: unknown; text?: unknown }
+        | { phone?: unknown; jid?: unknown; text?: unknown; dedupeKey?: unknown }
         | undefined;
       const rawPhone = typeof body?.phone === 'string' ? body.phone.trim() : '';
       const rawJid = typeof body?.jid === 'string' ? body.jid.trim() : '';
       const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
+      const dedupeKey = typeof body?.dedupeKey === 'string' ? body.dedupeKey.trim() : '';
+
+      if (dedupeKey) {
+        const now = Date.now();
+        const recentMap: Map<string, number> =
+          (globalThis as unknown as { __laemaSendDedupe?: Map<string, number> })
+            .__laemaSendDedupe || new Map<string, number>();
+        (globalThis as unknown as { __laemaSendDedupe?: Map<string, number> }).__laemaSendDedupe =
+          recentMap;
+
+        for (const [k, ts] of recentMap.entries()) {
+          if (now - ts > 120_000) recentMap.delete(k);
+        }
+        if (recentMap.has(dedupeKey)) {
+          res.json({ ok: true, deduplicated: true, sentAt: now });
+          return;
+        }
+        recentMap.set(dedupeKey, now);
+      }
 
       if (rawJid && !isValidTargetJid(rawJid)) {
         res.status(400).json({ error: 'Identificador JID inválido.' });
