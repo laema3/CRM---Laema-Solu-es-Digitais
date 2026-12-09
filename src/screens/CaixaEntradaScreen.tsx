@@ -161,7 +161,24 @@ export const CaixaEntradaScreen: React.FC = () => {
     setPlayingMediaId(msgId);
 
     if (mediaUrl) {
-      const audio = new Audio(mediaUrl);
+      let finalPlayUrl = mediaUrl;
+      if (mediaUrl.startsWith('data:')) {
+        try {
+          const arr = mediaUrl.split(',');
+          const mimeMatch = arr[0].match(/:(.*?);/);
+          const mime = mimeMatch ? mimeMatch[1] : 'audio/ogg';
+          const bstr = atob(arr[1]);
+          let n = bstr.length;
+          const u8arr = new Uint8Array(n);
+          while (n--) {
+            u8arr[n] = bstr.charCodeAt(n);
+          }
+          const blob = new Blob([u8arr], { type: mime });
+          finalPlayUrl = URL.createObjectURL(blob);
+        } catch {}
+      }
+
+      const audio = new Audio(finalPlayUrl);
       currentAudioRef.current = audio;
       audio.onended = () => {
         setPlayingMediaId(null);
@@ -1260,19 +1277,38 @@ export const CaixaEntradaScreen: React.FC = () => {
                             type="button"
                             onClick={() => {
                               if (msg.mediaUrl) {
-                                window.open(msg.mediaUrl, '_blank');
+                                if (msg.mediaUrl.startsWith('data:')) {
+                                  try {
+                                    const arr = msg.mediaUrl.split(',');
+                                    const mimeMatch = arr[0].match(/:(.*?);/);
+                                    const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+                                    const bstr = atob(arr[1]);
+                                    let n = bstr.length;
+                                    const u8arr = new Uint8Array(n);
+                                    while (n--) {
+                                      u8arr[n] = bstr.charCodeAt(n);
+                                    }
+                                    const blob = new Blob([u8arr], { type: mime });
+                                    const blobUrl = URL.createObjectURL(blob);
+                                    window.open(blobUrl, '_blank');
+                                  } catch {
+                                    window.open(msg.mediaUrl, '_blank');
+                                  }
+                                } else {
+                                  window.open(msg.mediaUrl, '_blank');
+                                }
                               } else {
-                                showToast('Visualização do orçamento PDF.', 'info');
+                                showToast('Visualização do documento.', 'info');
                               }
                             }}
                             className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/70 hover:bg-white border border-emerald-200/80 shadow-2xs cursor-pointer text-left transition-colors"
                             title="Clique para abrir documento"
                           >
                             <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px] uppercase tracking-wider">
-                              PDF
+                              PDF / Arq
                             </span>
                             <span className="text-xs font-semibold text-slate-800 truncate">
-                              {msg.fileName || 'orcamento_cupim.pdf'}
+                              {msg.fileName || msg.text?.replace('[Arquivo] ', '') || 'documento.pdf'}
                             </span>
                             <Download className="w-3.5 h-3.5 text-slate-400 ml-1" />
                           </button>
