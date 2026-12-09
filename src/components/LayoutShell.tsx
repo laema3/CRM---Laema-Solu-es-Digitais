@@ -11,6 +11,7 @@ import {
   CloudOff,
   CreditCard,
   Kanban,
+  KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -122,6 +123,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
     markAllNotificationsRead,
     setSelectedConversationId,
     toast,
+    showToast,
     firebaseUser,
     cloudSyncStatus,
     signInWithGoogle,
@@ -137,7 +139,16 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [passwordPromptUser, setPasswordPromptUser] = useState<any | null>(null);
   const [switchPasswordInput, setSwitchPasswordInput] = useState('');
+  const [changePassModalOpen, setChangePassModalOpen] = useState(false);
+  const [ownNewPass, setOwnNewPass] = useState('');
+  const [ownConfirmPass, setOwnConfirmPass] = useState('');
   const notifRef = useRef<HTMLDivElement>(null);
+
+  const isAdminOrMaster =
+    activeUser.role === 'master' || activeUser.role === 'administrativo';
+  const dropdownUsers = isAdminOrMaster
+    ? activeCompany.users
+    : activeCompany.users.filter((u) => u.id === activeUser.id);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -285,9 +296,11 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
             {userMenuOpen && (
               <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1 max-h-60 overflow-y-auto">
                 <div className="px-3 py-1.5 border-b border-slate-100">
-                  <div className="text-[10px] font-medium text-slate-400">Trocar de atendente</div>
+                  <div className="text-[10px] font-medium text-slate-400">
+                    {isAdminOrMaster ? 'Trocar de atendente' : 'Meu usuário'}
+                  </div>
                 </div>
-                {activeCompany.users.map((u) => (
+                {dropdownUsers.map((u) => (
                   <button
                     key={u.id}
                     type="button"
@@ -305,7 +318,20 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                     {u.id === activeUser.id && <span className="text-[10px] text-emerald-600 font-bold">Ativo</span>}
                   </button>
                 ))}
-                <div className="border-t border-slate-100 pt-1 mt-1">
+                <div className="border-t border-slate-100 pt-1 mt-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setOwnNewPass('');
+                      setOwnConfirmPass('');
+                      setChangePassModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs text-[#6D28D9] hover:bg-purple-50 font-semibold transition-colors"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Alterar minha senha</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -692,7 +718,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   setPasswordPromptUser(null);
                   setSwitchPasswordInput('');
                 } else {
-                  alert('Senha incorreta.');
+                  showToast('Senha incorreta.', 'warning');
                 }
               }}
               className="space-y-3"
@@ -719,6 +745,96 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   className="px-3 py-1.5 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold"
                 >
                   Confirmar e Trocar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Alterar própria senha */}
+      {changePassModalOpen && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4 border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#6D28D9]" />
+                Alterar minha senha
+              </h3>
+              <button
+                type="button"
+                onClick={() => setChangePassModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Defina uma nova senha de acesso para <span className="font-semibold text-slate-900">{activeUser.name}</span>.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = ownNewPass.trim();
+                if (trimmed.length < 4) {
+                  showToast('A nova senha deve ter pelo menos 4 caracteres.', 'warning');
+                  return;
+                }
+                if (trimmed !== ownConfirmPass.trim()) {
+                  showToast('A confirmação da senha não confere.', 'warning');
+                  return;
+                }
+                updateActiveCompany((comp) => ({
+                  ...comp,
+                  users: comp.users.map((u) =>
+                    u.id === activeUser.id ? { ...u, password: trimmed } : u
+                  ),
+                }));
+                showToast('Sua senha foi alterada com sucesso!', 'success');
+                setChangePassModalOpen(false);
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nova senha
+                </label>
+                <input
+                  type="password"
+                  required
+                  autoFocus
+                  value={ownNewPass}
+                  onChange={(e) => setOwnNewPass(e.target.value)}
+                  placeholder="Digite a nova senha"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/25 focus:border-[#6D28D9]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Confirmar nova senha
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={ownConfirmPass}
+                  onChange={(e) => setOwnConfirmPass(e.target.value)}
+                  placeholder="Repita a nova senha"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/25 focus:border-[#6D28D9]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setChangePassModalOpen(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold"
+                >
+                  Salvar senha
                 </button>
               </div>
             </form>

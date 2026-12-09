@@ -165,6 +165,7 @@ export const DEFAULT_ATENDENTE_SECTIONS: SectionId[] = [
   'followups',
   'funil',
   'contatos',
+  'setores',
 ];
 
 export const isSectionAllowedForUser = (
@@ -172,6 +173,8 @@ export const isSectionAllowedForUser = (
   sectionId?: SectionId | null
 ): boolean => {
   if (!user || !sectionId) return false;
+  // Every user can access 'setores' (Setores e usuários) to view their own user and change their own password
+  if (sectionId === 'setores') return true;
   if (user.allowedSections && Array.isArray(user.allowedSections)) {
     return user.allowedSections.includes(sectionId);
   }

@@ -32,12 +32,20 @@ import { getInitials } from '../utils/crmHelpers';
 export const SetoresUsuariosScreen: React.FC = () => {
   const {
     activeCompany,
+    activeUser,
     updateActiveCompany,
     showToast,
     logAudit,
     syncActiveCompanyToCloud,
     cloudSyncStatus,
   } = useCrm();
+
+  const isAdminOrMaster =
+    activeUser.role === 'master' || activeUser.role === 'administrativo';
+
+  const visibleUsers = isAdminOrMaster
+    ? activeCompany.users
+    : activeCompany.users.filter((u) => u.id === activeUser.id);
 
   // Sector Modal & Form State
   const [sectorModalOpen, setSectorModalOpen] = useState(false);
@@ -59,6 +67,11 @@ export const SetoresUsuariosScreen: React.FC = () => {
     DEFAULT_ATENDENTE_SECTIONS
   );
 
+  // Dedicated Change Password Modal State
+  const [passwordModalUser, setPasswordModalUser] = useState<TeamUser | null>(null);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+
   // Delete Confirmation State
   const [deleteTarget, setDeleteTarget] = useState<{
     type: 'sector' | 'user';
@@ -68,6 +81,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
 
   // --- Sector Handlers ---
   const handleOpenCreateSector = () => {
+    if (!isAdminOrMaster) return;
     setEditingSectorId(null);
     setSecName('');
     setSecColor('#6D28D9');
@@ -77,6 +91,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
   };
 
   const handleOpenEditSector = (sector: Sector) => {
+    if (!isAdminOrMaster) return;
     setEditingSectorId(sector.id);
     setSecName(sector.name);
     setSecColor(sector.color || '#6D28D9');
@@ -87,7 +102,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
 
   const handleSaveSector = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!secName.trim()) return;
+    if (!secName.trim() || !isAdminOrMaster) return;
 
     if (editingSectorId) {
       updateActiveCompany((comp) => ({
@@ -128,24 +143,29 @@ export const SetoresUsuariosScreen: React.FC = () => {
 
   // --- User Handlers ---
   const handleToggleSection = (secId: SectionId) => {
+    if (!isAdminOrMaster) return;
     setUAllowedSections((prev) =>
       prev.includes(secId) ? prev.filter((id) => id !== secId) : [...prev, secId]
     );
   };
 
   const handleSelectAllSections = () => {
+    if (!isAdminOrMaster) return;
     setUAllowedSections(ALL_MENU_SECTIONS.map((s) => s.id));
   };
 
   const handleDeselectAllSections = () => {
+    if (!isAdminOrMaster) return;
     setUAllowedSections([]);
   };
 
   const handleSetPresetAtendente = () => {
+    if (!isAdminOrMaster) return;
     setUAllowedSections(DEFAULT_ATENDENTE_SECTIONS);
   };
 
   const handleRoleChange = (newRole: UserRole) => {
+    if (!isAdminOrMaster) return;
     setURole(newRole);
     if (newRole === 'master') {
       setUAllowedSections(DEFAULT_MASTER_SECTIONS);
@@ -159,6 +179,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
   };
 
   const handleOpenCreateUser = () => {
+    if (!isAdminOrMaster) return;
     setEditingUserId(null);
     setUName('');
     setUEmail('');
@@ -170,6 +191,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
   };
 
   const handleOpenEditUser = (user: TeamUser) => {
+    if (!isAdminOrMaster && user.id !== activeUser.id) return;
     setEditingUserId(user.id);
     setUName(user.name);
     setUEmail(user.email);
@@ -186,11 +208,47 @@ export const SetoresUsuariosScreen: React.FC = () => {
     setUserModalOpen(true);
   };
 
+  const handleOpenPasswordModal = (user: TeamUser) => {
+    if (!isAdminOrMaster && user.id !== activeUser.id) return;
+    setPasswordModalUser(user);
+    setNewPasswordInput('');
+    setConfirmPasswordInput('');
+  };
+
+  const handleSaveNewPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordModalUser) return;
+    const trimmed = newPasswordInput.trim();
+    if (trimmed.length < 4) {
+      showToast('A nova senha deve ter pelo menos 4 caracteres.', 'warning');
+      return;
+    }
+    if (trimmed !== confirmPasswordInput.trim()) {
+      showToast('A confirmação da senha não confere.', 'warning');
+      return;
+    }
+
+    updateActiveCompany((comp) => ({
+      ...comp,
+      users: comp.users.map((u) =>
+        u.id === passwordModalUser.id
+          ? {
+              ...u,
+              password: trimmed,
+            }
+          : u
+      ),
+    }));
+    logAudit(`Alterou senha do usuário: ${passwordModalUser.name}`, activeCompany.name);
+    showToast(`Senha de ${passwordModalUser.name} atualizada com sucesso!`, 'success');
+    setPasswordModalUser(null);
+  };
+
   const handleSaveUser = (e: React.FormEvent) => {
     e.preventDefault();
     if (!uName.trim() || !uEmail.trim()) return;
 
-    if (uAllowedSections.length === 0) {
+    if (isAdminOrMaster && uAllowedSections.length === 0) {
       showToast(
         'Selecione pelo menos uma opção de menu habilitada para este usuário.',
         'warning'
@@ -203,28 +261,36 @@ export const SetoresUsuariosScreen: React.FC = () => {
         ...comp,
         users: comp.users.map((u) =>
           u.id === editingUserId
-            ? {
-                ...u,
-                name: uName.trim(),
-                email: uEmail.trim(),
-                password: uPassword.trim() || u.password || '123456',
-                role: uRole,
-                allowedSections: uAllowedSections,
-                sectorIds:
-                  uRole === 'master'
-                    ? comp.sectors.map((s) => s.id)
-                    : uSectorId
-                    ? [uSectorId]
-                    : [],
-                initials: getInitials(uName.trim()),
-                avatarBg: uRole === 'master' ? '#6D28D9' : '#0284C7',
-              }
+            ? isAdminOrMaster
+              ? {
+                  ...u,
+                  name: uName.trim(),
+                  email: uEmail.trim(),
+                  password: uPassword.trim() || u.password || '123456',
+                  role: uRole,
+                  allowedSections: uAllowedSections,
+                  sectorIds:
+                    uRole === 'master'
+                      ? comp.sectors.map((s) => s.id)
+                      : uSectorId
+                      ? [uSectorId]
+                      : [],
+                  initials: getInitials(uName.trim()),
+                  avatarBg: uRole === 'master' ? '#6D28D9' : '#0284C7',
+                }
+              : {
+                  ...u,
+                  name: uName.trim(),
+                  email: uEmail.trim(),
+                  password: uPassword.trim() || u.password || '123456',
+                  initials: getInitials(uName.trim()),
+                }
             : u
         ),
       }));
-      logAudit(`Editou usuário e permissões: ${uName.trim()}`, activeCompany.name);
-      showToast('Usuário e permissões atualizados com sucesso.', 'success');
-    } else {
+      logAudit(`Editou usuário: ${uName.trim()}`, activeCompany.name);
+      showToast('Dados do usuário atualizados com sucesso.', 'success');
+    } else if (isAdminOrMaster) {
       updateActiveCompany((comp) => ({
         ...comp,
         users: [
@@ -255,6 +321,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
   };
 
   const handleToggleUserStatus = (userId: string) => {
+    if (!isAdminOrMaster && userId !== activeUser.id) return;
     updateActiveCompany((comp) => ({
       ...comp,
       users: comp.users.map((u) =>
@@ -267,7 +334,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
 
   // --- Delete Handlers ---
   const handleConfirmDelete = () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !isAdminOrMaster) return;
 
     if (deleteTarget.type === 'sector') {
       if (activeCompany.sectors.length <= 1) {
@@ -325,14 +392,16 @@ export const SetoresUsuariosScreen: React.FC = () => {
               <Cloud className="w-4 h-4" />
               {cloudSyncStatus === 'syncing' ? 'Sincronizando...' : 'Sincronizar em nuvem'}
             </button>
-            <button
-              type="button"
-              onClick={handleOpenCreateSector}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              Novo setor
-            </button>
+            {isAdminOrMaster && (
+              <button
+                type="button"
+                onClick={handleOpenCreateSector}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Novo setor
+              </button>
+            )}
           </div>
         </div>
 
@@ -357,30 +426,32 @@ export const SetoresUsuariosScreen: React.FC = () => {
                         {sector.name}
                       </h3>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditSector(sector)}
-                        className="p-1.5 text-slate-400 hover:text-sky-600 rounded hover:bg-slate-50 transition-colors"
-                        title="Editar setor"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDeleteTarget({
-                            type: 'sector',
-                            id: sector.id,
-                            name: sector.name,
-                          })
-                        }
-                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-slate-50 transition-colors"
-                        title="Excluir setor"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {isAdminOrMaster && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditSector(sector)}
+                          className="p-1.5 text-slate-400 hover:text-sky-600 rounded hover:bg-slate-50 transition-colors"
+                          title="Editar setor"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              type: 'sector',
+                              id: sector.id,
+                              name: sector.name,
+                            })
+                          }
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-slate-50 transition-colors"
+                          title="Excluir setor"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
                     {sector.description}
@@ -407,31 +478,33 @@ export const SetoresUsuariosScreen: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900">
-              Usuários e permissões
+              {isAdminOrMaster ? 'Usuários e permissões' : 'Meu usuário e senha'}
             </h2>
             <p className="text-xs text-slate-500">
-              Alterne o usuário no menu lateral esquerdo para testar a visão Master vs. Usuário.
+              {isAdminOrMaster
+                ? 'Gerencie todos os usuários da equipe, senhas e permissões de acesso.'
+                : 'Visualize os dados do seu perfil e altere sua própria senha de acesso.'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={syncActiveCompanyToCloud}
-              disabled={cloudSyncStatus === 'syncing'}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold whitespace-nowrap transition-colors"
-              title="Salvar e enviar usuários para todos os computadores"
+              onClick={() => handleOpenPasswordModal(activeUser)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#6D28D9] text-sm font-semibold whitespace-nowrap transition-colors"
             >
-              <Cloud className="w-4 h-4" />
-              {cloudSyncStatus === 'syncing' ? 'Sincronizando...' : 'Sincronizar em nuvem'}
+              <KeyRound className="w-4 h-4" />
+              Alterar minha senha
             </button>
-            <button
-              type="button"
-              onClick={handleOpenCreateUser}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-sm font-medium whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              Novo usuário
-            </button>
+            {isAdminOrMaster && (
+              <button
+                type="button"
+                onClick={handleOpenCreateUser}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-sm font-medium whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Novo usuário
+              </button>
+            )}
           </div>
         </div>
 
@@ -450,7 +523,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {activeCompany.users.map((u) => {
+                {visibleUsers.map((u) => {
                   const userSectors = activeCompany.sectors.filter((s) =>
                     u.sectorIds.includes(s.id)
                   );
@@ -533,7 +606,16 @@ export const SetoresUsuariosScreen: React.FC = () => {
                         </button>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPasswordModal(u)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#6D28D9] bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-md transition-colors"
+                            title="Alterar senha"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>Alterar senha</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleOpenEditUser(u)}
@@ -542,20 +624,22 @@ export const SetoresUsuariosScreen: React.FC = () => {
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDeleteTarget({
-                                type: 'user',
-                                id: u.id,
-                                name: u.name,
-                              })
-                            }
-                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-slate-100 transition-colors"
-                            title="Excluir usuário"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {isAdminOrMaster && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  type: 'user',
+                                  id: u.id,
+                                  name: u.name,
+                                })
+                              }
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-slate-100 transition-colors"
+                              title="Excluir usuário"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -573,11 +657,11 @@ export const SetoresUsuariosScreen: React.FC = () => {
           <div className="flex items-center gap-2 mb-2.5">
             <Shield className="w-4 h-4 text-[#6D28D9]" />
             <h3 className="font-display font-bold text-sm text-slate-900">
-              Perfil MASTER
+              Perfil MASTER & ADMINISTRATIVO
             </h3>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Administrador geral da empresa. Possui acesso total e pode criar novos usuários, gerenciar setores de atendimento e configurar individualmente os checkboxes de menus permitidos para cada colaborador.
+            Administradores e Master visualizam todos os usuários da empresa, podem criar novos usuários, gerenciar setores de atendimento e configurar permissões de menus para cada colaborador.
           </p>
         </div>
         <div className="bg-white border border-slate-200/80 rounded-[12px] p-5">
@@ -588,10 +672,77 @@ export const SetoresUsuariosScreen: React.FC = () => {
             </h3>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Acesso operacional com restrição granular. Visualiza no menu lateral apenas as telas marcadas nos checkboxes de permissão pelo Master (como Caixa de entrada, Follow-ups, Contatos e Funil de vendas).
+            Cada atendente visualiza apenas o seu próprio usuário e pode alterar a sua própria senha de acesso a qualquer momento.
           </p>
         </div>
       </div>
+
+      {/* Modal: Alterar Senha */}
+      {passwordModalUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-[14px] border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-[#6D28D9]" />
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Alterar senha — {passwordModalUser.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalUser(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveNewPassword} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nova senha <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="password"
+                  required
+                  autoFocus
+                  value={newPasswordInput}
+                  onChange={(e) => setNewPasswordInput(e.target.value)}
+                  placeholder="Digite a nova senha"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#6D28D9]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Confirmar nova senha <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={confirmPasswordInput}
+                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                  placeholder="Repita a nova senha"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#6D28D9]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalUser(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-semibold"
+                >
+                  Salvar nova senha
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Setor (Criar / Editar) */}
       {sectorModalOpen && (
@@ -750,8 +901,9 @@ export const SetoresUsuariosScreen: React.FC = () => {
                   </label>
                   <select
                     value={uRole}
+                    disabled={!isAdminOrMaster}
                     onChange={(e) => handleRoleChange(e.target.value as UserRole)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white font-medium focus:outline-none focus:border-[#6D28D9]"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white font-medium focus:outline-none focus:border-[#6D28D9] disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     <option value="usuario">Atendente normal</option>
                     <option value="administrativo">Administrativo</option>
@@ -765,8 +917,9 @@ export const SetoresUsuariosScreen: React.FC = () => {
                   </label>
                   <select
                     value={uSectorId}
+                    disabled={!isAdminOrMaster}
                     onChange={(e) => setUSectorId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#6D28D9]"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#6D28D9] disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     {activeCompany.sectors.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -777,7 +930,8 @@ export const SetoresUsuariosScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* Menu Permissions Section */}
+              {/* Menu Permissions Section (Only editable by Admin / Master) */}
+              {isAdminOrMaster && (
               <div className="pt-3 border-t border-slate-200/80 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -808,7 +962,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                     onClick={handleSetPresetAtendente}
                     className="px-2.5 py-1 rounded-md border border-purple-200 bg-purple-50/70 hover:bg-purple-100 text-[#6D28D9] text-[11px] font-semibold transition-colors"
                   >
-                    Padrão Atendente (6)
+                    Padrão Atendente (7)
                   </button>
                   <button
                     type="button"
@@ -860,6 +1014,7 @@ export const SetoresUsuariosScreen: React.FC = () => {
                   })}
                 </div>
               </div>
+              )}
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                 <span className="text-[11px] text-slate-500">
