@@ -258,15 +258,28 @@ export const ContatosScreen: React.FC = () => {
                       className="hover:bg-slate-50/70 transition-colors"
                     >
                       <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900">{ct.name}</span>
-                          {ct.source === 'whatsapp' && (
-                            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-1.5 py-0.5 rounded">
-                              WhatsApp
-                            </span>
-                          )}
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+                            {ct.avatarUrl ? (
+                              <img src={ct.avatarUrl} alt={ct.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <span className="font-display font-bold text-slate-600 text-xs">
+                                {ct.name ? ct.name.slice(0, 2).toUpperCase() : 'CT'}
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-slate-900">{ct.name}</span>
+                              {ct.source === 'whatsapp' && (
+                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-1.5 py-0.5 rounded">
+                                  WhatsApp
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500">{ct.propertyType}</div>
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500">{ct.propertyType}</div>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-700 tabular-nums whitespace-nowrap">
                         {maskPhoneForRole(

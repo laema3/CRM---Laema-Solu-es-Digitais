@@ -251,6 +251,7 @@ export interface Contact {
   notes: string;
   optedOut?: boolean;
   whatsappJid?: string;
+  avatarUrl?: string;
   channel?: ChannelType;
   channelHandle?: string;
   externalRecipientId?: string;
