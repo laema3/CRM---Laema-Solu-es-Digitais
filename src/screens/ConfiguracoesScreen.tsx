@@ -106,6 +106,7 @@ export const ConfiguracoesScreen: React.FC = () => {
   // Backup & Storage Diagnostics state
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
   const [serverDiag, setServerDiag] = useState<ServerStorageDiagnostics | null>(null);
   const [testResultMsg, setTestResultMsg] = useState<{
     ok: boolean;
@@ -166,8 +167,11 @@ export const ConfiguracoesScreen: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     setRestoreFeedback(null);
+    setIsRestoring(true);
     try {
       const text = await file.text();
+      // Brief artificial delay so progress spinner is visible for large JSON files
+      await new Promise((r) => setTimeout(r, 600));
       const result = await importBackupJson(text);
       setRestoreFeedback(result);
       await fetchStorageDiagnostics();
@@ -177,6 +181,7 @@ export const ConfiguracoesScreen: React.FC = () => {
         message: 'Erro ao ler o arquivo selecionado.',
       });
     } finally {
+      setIsRestoring(false);
       e.target.value = '';
     }
   };
@@ -825,6 +830,18 @@ export const ConfiguracoesScreen: React.FC = () => {
             >
               Ver diagnóstico detalhado
             </button>
+          </div>
+        </div>
+      )}
+
+      {isRestoring && (
+        <div className="p-4 rounded-xl border border-purple-200 bg-purple-50 text-purple-950 flex items-center gap-3 text-xs font-semibold shadow-sm">
+          <RefreshCw className="w-5 h-5 text-[#6D28D9] animate-spin shrink-0" />
+          <div>
+            <div className="font-bold text-sm">Restaurando backup e sincronizando...</div>
+            <div className="text-purple-800 font-normal mt-0.5">
+              Aplicando dados da empresa, usuários, mensagens automáticas e horários no banco e na nuvem. Aguarde um instante.
+            </div>
           </div>
         </div>
       )}
