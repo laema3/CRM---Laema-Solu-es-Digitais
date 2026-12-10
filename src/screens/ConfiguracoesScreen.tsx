@@ -25,11 +25,16 @@ import {
   ALL_MENU_SECTIONS,
   BusinessHoursConfig,
   CompanyNiche,
+  DEFAULT_ADMIN_SECTIONS,
+  DEFAULT_ATENDENTE_SECTIONS,
   DEFAULT_CLOSING_REASONS,
+  DEFAULT_MASTER_SECTIONS,
   PROTECTED_MENU_SECTIONS,
   SectionId,
+  TeamUser,
   UserRole,
   getMenuSectionLabel,
+  isSectionAllowedForUser,
   isSectionEnabledForCompany,
 } from '../types/crm';
 import {
@@ -54,6 +59,7 @@ type ConfigTab =
 export const ConfiguracoesScreen: React.FC = () => {
   const {
     activeCompany,
+    activeUser,
     updateActiveCompany,
     addNotification,
     logAudit,
@@ -63,15 +69,32 @@ export const ConfiguracoesScreen: React.FC = () => {
     resetAllDataToClean,
   } = useCrm();
 
+  const isMaster = activeUser.role === 'master';
+
   const [tab, setTab] = useState<ConfigTab>('empresa');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [selectedUserFilter, setSelectedUserFilter] = useState<string>('ALL');
 
   useEffect(() => {
     if (configInitialTab) {
-      setTab(configInitialTab as ConfigTab);
+      if (configInitialTab === 'menu' && !isMaster) {
+        showToast(
+          'Apenas o usuário Master possui autoridade para configurar os módulos por usuário.',
+          'warning'
+        );
+        setTab('empresa');
+      } else {
+        setTab(configInitialTab as ConfigTab);
+      }
       clearConfigInitialTab();
     }
-  }, [configInitialTab, clearConfigInitialTab]);
+  }, [configInitialTab, clearConfigInitialTab, isMaster, showToast]);
+
+  useEffect(() => {
+    if (tab === 'menu' && !isMaster) {
+      setTab('empresa');
+    }
+  }, [tab, isMaster]);
 
   // Empresa form
   const [compName, setCompName] = useState(activeCompany.name);
@@ -155,13 +178,14 @@ export const ConfiguracoesScreen: React.FC = () => {
     activeCompany.contacts[0]?.id || ''
   );
 
-  const tabs: {
+  const allTabs: {
     id: ConfigTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    masterOnly?: boolean;
   }[] = [
     { id: 'empresa', label: 'Dados da empresa', icon: Building2 },
-    { id: 'menu', label: 'Menu e módulos', icon: LayoutGrid },
+    { id: 'menu', label: 'Menu e módulos', icon: LayoutGrid, masterOnly: true },
     { id: 'horarios', label: 'Horários de atendimento', icon: Clock },
     { id: 'motivos', label: 'Motivos de fechamento', icon: CheckCircle2 },
     { id: 'convites', label: 'Usuários e convites', icon: Mail },
@@ -173,7 +197,81 @@ export const ConfiguracoesScreen: React.FC = () => {
     { id: 'modelos', label: 'Modelos de mensagens', icon: FileText },
   ];
 
+  const tabs = allTabs.filter((t) => !t.masterOnly || isMaster);
+
+  const getEffectiveUserSections = (u: TeamUser): SectionId[] => {
+    if (u.role === 'master') return [...DEFAULT_MASTER_SECTIONS];
+    if (Array.isArray(u.allowedSections)) return u.allowedSections;
+    return u.role === 'administrativo'
+      ? [...DEFAULT_ADMIN_SECTIONS]
+      : [...DEFAULT_ATENDENTE_SECTIONS];
+  };
+
+  const handleToggleUserModule = (targetUser: TeamUser, sectionId: SectionId) => {
+    if (!isMaster) {
+      showToast('Apenas o usuário Master pode alterar permissões de módulos.', 'warning');
+      return;
+    }
+    if (targetUser.role === 'master') {
+      showToast('Usuários com perfil Master possuem acesso total a todos os módulos.', 'info');
+      return;
+    }
+    const currentAllowed = getEffectiveUserSections(targetUser);
+    const isCurrentlyAllowed = currentAllowed.includes(sectionId);
+    const nextAllowed = isCurrentlyAllowed
+      ? currentAllowed.filter((id) => id !== sectionId)
+      : [...currentAllowed, sectionId];
+
+    updateActiveCompany((comp) => ({
+      ...comp,
+      users: comp.users.map((u) =>
+        u.id === targetUser.id ? { ...u, allowedSections: nextAllowed } : u
+      ),
+    }));
+
+    const label = getMenuSectionLabel(sectionId, activeCompany.customMenuLabels);
+    logAudit(
+      `${isCurrentlyAllowed ? 'Desabilitou' : 'Habilitou'} módulo "${label}" para o usuário ${targetUser.name}`,
+      targetUser.email
+    );
+    showToast(
+      `Módulo "${label}" ${isCurrentlyAllowed ? 'desabilitado' : 'habilitado'} para ${targetUser.name}.`,
+      'success'
+    );
+  };
+
+  const handleSetAllModulesForUser = (targetUser: TeamUser, mode: 'all' | 'default') => {
+    if (!isMaster || targetUser.role === 'master') return;
+    const nextAllowed =
+      mode === 'all'
+        ? [...DEFAULT_MASTER_SECTIONS]
+        : targetUser.role === 'administrativo'
+        ? [...DEFAULT_ADMIN_SECTIONS]
+        : [...DEFAULT_ATENDENTE_SECTIONS];
+
+    updateActiveCompany((comp) => ({
+      ...comp,
+      users: comp.users.map((u) =>
+        u.id === targetUser.id ? { ...u, allowedSections: nextAllowed } : u
+      ),
+    }));
+
+    logAudit(
+      mode === 'all'
+        ? `Liberou todos os módulos para ${targetUser.name}`
+        : `Restaurou módulos padrão do perfil para ${targetUser.name}`,
+      targetUser.email
+    );
+    showToast(
+      mode === 'all'
+        ? `Todos os módulos foram habilitados para ${targetUser.name}.`
+        : `Módulos restaurados para o padrão do perfil de ${targetUser.name}.`,
+      'success'
+    );
+  };
+
   const handleToggleMenuModule = (sectionId: SectionId) => {
+    if (!isMaster) return;
     if (PROTECTED_MENU_SECTIONS.includes(sectionId)) return;
     const currentlyEnabled = isSectionEnabledForCompany(activeCompany, sectionId);
     updateActiveCompany((comp) => {
@@ -207,6 +305,7 @@ export const ConfiguracoesScreen: React.FC = () => {
   };
 
   const handleSaveMenuLabels = () => {
+    if (!isMaster) return;
     updateActiveCompany((comp) => ({
       ...comp,
       customMenuLabels: { ...menuLabelsDraft },
@@ -218,6 +317,7 @@ export const ConfiguracoesScreen: React.FC = () => {
   };
 
   const handleResetMenuLabel = (sectionId: SectionId) => {
+    if (!isMaster) return;
     setMenuLabelsDraft((prev) => {
       const next = { ...prev };
       delete next[sectionId];
@@ -1614,116 +1714,314 @@ export const ConfiguracoesScreen: React.FC = () => {
               </button>
             </div>
           )}
-          {/* 9. Personalização de Menu e Módulos */}
-          {tab === 'menu' && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="font-display font-bold text-base text-slate-900">
-                  Personalização do menu e módulos
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Habilite ou desabilite funcionalidades do menu lateral para toda a equipe e renomeie módulos conforme o seu setor (por exemplo, mudar &ldquo;Funil de vendas&rdquo; para &ldquo;Fluxo Fiscal&rdquo;).
-                </p>
-              </div>
+          {/* 9. Personalização de Menu e Módulos por Usuário (Exclusivo Master) */}
+          {tab === 'menu' && isMaster && (
+            <div className="space-y-8">
+              {/* Section A: Per-User Module Permissions (All Users View for Master) */}
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-purple-50 border border-purple-200 text-[#6D28D9] text-[11px] font-bold mb-1.5">
+                      Exclusivo Master · Controle por usuário
+                    </div>
+                    <h3 className="font-display font-bold text-base text-slate-900">
+                      Habilitar ou desabilitar módulos por usuário ({activeCompany.users.length} usuários)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Como usuário Master, você visualiza todos os colaboradores abaixo e define exatamente quais módulos do menu lateral cada usuário pode acessar.
+                    </p>
+                  </div>
+                </div>
 
-              <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-[12px] overflow-hidden bg-white">
-                {ALL_MENU_SECTIONS.map((sec) => {
-                  const isProtected = PROTECTED_MENU_SECTIONS.includes(sec.id);
-                  const isEnabled = isSectionEnabledForCompany(activeCompany, sec.id);
-                  const customVal = menuLabelsDraft[sec.id] ?? '';
-                  const hasCustomName =
-                    customVal.trim().length > 0 && customVal.trim() !== sec.label;
-
-                  return (
-                    <div
-                      key={sec.id}
-                      className={`p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-colors ${
-                        isEnabled ? 'bg-white' : 'bg-slate-50/90 opacity-75'
+                {/* User Filter Pills */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUserFilter('ALL')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      selectedUserFilter === 'ALL'
+                        ? 'bg-[#6D28D9] text-white border-[#6D28D9]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    Todos os usuários ({activeCompany.users.length})
+                  </button>
+                  {activeCompany.users.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => setSelectedUserFilter(u.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        selectedUserFilter === u.id
+                          ? 'bg-[#6D28D9] text-white border-[#6D28D9]'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                       }`}
                     >
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <span
-                          className="w-3 h-3 rounded-full mt-1 shrink-0"
-                          style={{ backgroundColor: sec.dotColor }}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-bold text-slate-900">
-                              {sec.label}
-                            </span>
-                            {isProtected && (
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                                Obrigatório
-                              </span>
-                            )}
-                            {!isEnabled && (
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                                Oculto no menu
+                      {u.name}
+                    </button>
+                  ))}
+                </div>
+
+                {/* All Users Module Permission Cards */}
+                <div className="space-y-4">
+                  {activeCompany.users
+                    .filter((u) => selectedUserFilter === 'ALL' || u.id === selectedUserFilter)
+                    .map((u) => {
+                      const isTargetMaster = u.role === 'master';
+                      const enabledCount = ALL_MENU_SECTIONS.filter((sec) =>
+                        isSectionAllowedForUser(u, sec.id)
+                      ).length;
+
+                      return (
+                        <div
+                          key={u.id}
+                          className="border border-slate-200/90 rounded-[12px] bg-white overflow-hidden shadow-2xs"
+                        >
+                          {/* User Card Header */}
+                          <div className="p-4 bg-[#F4F6F8] border-b border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-purple-100 text-[#6D28D9] font-display font-bold text-xs flex items-center justify-center shrink-0 border border-purple-200">
+                                {u.initials || u.name.slice(0, 2).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-bold text-slate-900">
+                                    {u.name}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                                      u.role === 'master'
+                                        ? 'bg-purple-100 text-[#6D28D9] border-purple-200'
+                                        : u.role === 'administrativo'
+                                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {u.role === 'master'
+                                      ? 'Master'
+                                      : u.role === 'administrativo'
+                                      ? 'Administrativo'
+                                      : 'Atendente normal'}
+                                  </span>
+                                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                                    {enabledCount} de {ALL_MENU_SECTIONS.length} módulos ativos
+                                  </span>
+                                </div>
+                                <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span>{u.email}</span>
+                                  {u.sectorIds && u.sectorIds.length > 0 && (
+                                    <span>
+                                      · Setores:{' '}
+                                      {u.sectorIds
+                                        .map(
+                                          (sid) =>
+                                            activeCompany.sectors.find((s) => s.id === sid)
+                                              ?.name || sid
+                                        )
+                                        .join(', ')}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {!isTargetMaster ? (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetAllModulesForUser(u, 'all')}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
+                                >
+                                  Liberar todos
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetAllModulesForUser(u, 'default')}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
+                                >
+                                  Padrão do perfil
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-[#6D28D9] bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-lg shrink-0">
+                                Acesso total Master (todos os módulos liberados)
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {sec.description}
-                          </p>
-                        </div>
-                      </div>
 
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={customVal}
-                            onChange={(e) =>
-                              handleChangeMenuLabel(sec.id, e.target.value)
-                            }
-                            placeholder={
-                              sec.id === 'funil'
-                                ? 'Ex.: Fluxo Fiscal'
-                                : `Nome no menu (${sec.label})`
-                            }
-                            className="w-48 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#6D28D9]"
-                          />
-                          {hasCustomName && (
-                            <button
-                              type="button"
-                              onClick={() => handleResetMenuLabel(sec.id)}
-                              className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-50"
-                              title="Restaurar nome padrão"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
+                          {/* Modules Grid for this User */}
+                          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {ALL_MENU_SECTIONS.map((sec) => {
+                              const allowedForUser = isSectionAllowedForUser(u, sec.id);
+                              const companyEnabled = isSectionEnabledForCompany(
+                                activeCompany,
+                                sec.id
+                              );
+                              const displayLabel = getMenuSectionLabel(
+                                sec.id,
+                                activeCompany.customMenuLabels
+                              );
 
-                        <button
-                          type="button"
-                          disabled={isProtected}
-                          onClick={() => handleToggleMenuModule(sec.id)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors min-w-[105px] ${
-                            isProtected
-                              ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
-                              : isEnabled
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                              : 'bg-slate-200 text-slate-700 border-slate-300 hover:bg-slate-300'
-                          }`}
-                        >
-                          {isEnabled ? 'Habilitado' : 'Desabilitado'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                              return (
+                                <div
+                                  key={`${u.id}-${sec.id}`}
+                                  className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 transition-colors ${
+                                    allowedForUser
+                                      ? 'bg-white border-slate-200'
+                                      : 'bg-slate-50/80 border-slate-200/70 opacity-75'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: sec.dotColor }}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-bold text-slate-900 truncate">
+                                        {displayLabel}
+                                      </div>
+                                      {!companyEnabled && (
+                                        <div className="text-[10px] font-medium text-amber-700">
+                                          Desativado globalmente
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={isTargetMaster}
+                                    onClick={() => handleToggleUserModule(u, sec.id)}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors shrink-0 ${
+                                      isTargetMaster
+                                        ? 'bg-purple-50 text-[#6D28D9] border-purple-200 cursor-not-allowed'
+                                        : allowedForUser
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                        : 'bg-slate-200 text-slate-700 border-slate-300 hover:bg-slate-300'
+                                    }`}
+                                  >
+                                    {allowedForUser ? 'Habilitado' : 'Desabilitado'}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
               </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleSaveMenuLabels}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium"
-                >
-                  <Save className="w-4 h-4" />
-                  Salvar personalização do menu
-                </button>
+              {/* Section B: Global Module Names & Company-wide Visibility */}
+              <div className="pt-6 border-t border-slate-200 space-y-5">
+                <div>
+                  <h3 className="font-display font-bold text-base text-slate-900">
+                    Nomes personalizados dos módulos e visibilidade geral na empresa
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Renomeie módulos conforme o setor da empresa (por exemplo, mudar &ldquo;Funil de vendas&rdquo; para &ldquo;Fluxo Fiscal&rdquo;) ou oculte um módulo para toda a empresa.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-[12px] overflow-hidden bg-white">
+                  {ALL_MENU_SECTIONS.map((sec) => {
+                    const isProtected = PROTECTED_MENU_SECTIONS.includes(sec.id);
+                    const isEnabled = isSectionEnabledForCompany(activeCompany, sec.id);
+                    const customVal = menuLabelsDraft[sec.id] ?? '';
+                    const hasCustomName =
+                      customVal.trim().length > 0 && customVal.trim() !== sec.label;
+
+                    return (
+                      <div
+                        key={sec.id}
+                        className={`p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-colors ${
+                          isEnabled ? 'bg-white' : 'bg-slate-50/90 opacity-75'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <span
+                            className="w-3 h-3 rounded-full mt-1 shrink-0"
+                            style={{ backgroundColor: sec.dotColor }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-slate-900">
+                                {sec.label}
+                              </span>
+                              {isProtected && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                                  Obrigatório na empresa
+                                </span>
+                              )}
+                              {!isEnabled && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                  Oculto para toda a empresa
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {sec.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={customVal}
+                              onChange={(e) =>
+                                handleChangeMenuLabel(sec.id, e.target.value)
+                              }
+                              placeholder={
+                                sec.id === 'funil'
+                                  ? 'Ex.: Fluxo Fiscal'
+                                  : `Nome no menu (${sec.label})`
+                              }
+                              className="w-48 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#6D28D9]"
+                            />
+                            {hasCustomName && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetMenuLabel(sec.id)}
+                                className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-50"
+                                title="Restaurar nome padrão"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isProtected}
+                            onClick={() => handleToggleMenuModule(sec.id)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors min-w-[130px] ${
+                              isProtected
+                                ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                : isEnabled
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-slate-200 text-slate-700 border-slate-300 hover:bg-slate-300'
+                            }`}
+                          >
+                            {isEnabled ? 'Ativo na empresa' : 'Oculto na empresa'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveMenuLabels}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium"
+                  >
+                    <Save className="w-4 h-4" />
+                    Salvar nomes personalizados do menu
+                  </button>
+                </div>
               </div>
             </div>
           )}

@@ -679,6 +679,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lastSavedConfigJsonRef = useRef<string>('');
   const lastSavedOperationalJsonRef = useRef<string>('');
   const firestoreQuotaExceededRef = useRef<boolean>(false);
+  const postgresBackendActiveRef = useRef<boolean>(false);
 
   const isFirestoreQuotaError = (err: unknown): boolean => {
     const code = (err as { code?: string })?.code || '';
@@ -926,7 +927,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyRemoteWorkspace = (
     remoteCompany: CompanyWorkspace,
     remoteTs: number,
-    source: 'server' | 'firestore' = 'firestore',
+    source: 'server' | 'firestore' | 'postgres' = 'firestore',
     isInitialLoad = false
   ) => {
     if (!remoteCompany || !remoteCompany.id) return;
@@ -942,7 +943,12 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    if (source === 'server' && remoteTs > 0 && remoteTs <= lastAppliedServerTsRef.current) {
+    if (
+      (source === 'server' || source === 'postgres') &&
+      !isInitialLoad &&
+      remoteTs > 0 &&
+      remoteTs <= lastAppliedServerTsRef.current
+    ) {
       return;
     }
     if (
@@ -954,7 +960,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    if (source === 'server' && remoteTs > 0) {
+    if ((source === 'server' || source === 'postgres') && remoteTs > 0) {
       lastAppliedServerTsRef.current = remoteTs;
     }
     if (source === 'firestore' && remoteTs > 0) {
@@ -964,9 +970,9 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current, remoteTs);
     }
 
-    // NEVER allow ephemeral server disk (/api/workspace) or an older workspace doc to overwrite authoritative Firestore config!
+    // Only preserve local config overlay when polling ephemeral disk ('server'); PostgreSQL ('postgres') is authoritative!
     const preserveAuthoritativeConfig =
-      source === 'server' || hasRemoteConfigDocRef.current;
+      source === 'server' || (source === 'firestore' && hasRemoteConfigDocRef.current);
 
     setActiveCompany((prev) => {
       const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
@@ -1050,122 +1056,187 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCloudSyncStatus('synced');
   };
 
-  // Real-time multi-computer sync via Firestore:
-  // 1) companies/dedetimax_config -> authoritative durable settings, automatic messages, CNPJ, logo, menu, users, sectors, funnel
-  // 2) companies/dedetimax -> operational workspace (contacts, conversations, deals, follow-ups, invoices)
+  // Real-time multi-computer sync:
+  // - Primary on Railway: PostgreSQL via /api/workspace (storageEngine === 'postgres') with ZERO Firebase usage or limits.
+  // - Fallback when DATABASE_URL is not configured: Firestore (companies/dedetimax_config + companies/dedetimax).
   useEffect(() => {
-    const configRef = doc(db, 'companies', 'dedetimax_config');
-    const compRef = doc(db, 'companies', 'dedetimax');
+    let cancelled = false;
+    let unsubConfig: (() => void) | null = null;
+    let unsubWorkspace: (() => void) | null = null;
 
-    const unsubConfig = onSnapshot(
-      configRef,
-      (snap) => {
-        const wasLoaded = hasLoadedFirestoreConfigRef.current;
-        hasLoadedFirestoreConfigRef.current = true;
-        if (snap.exists()) {
-          const data = snap.data() as {
-            companyConfig?: string;
-            clientUpdatedAt?: number;
-          };
-          if (data.companyConfig) {
-            try {
-              const parsedConfig = JSON.parse(
-                data.companyConfig
-              ) as Partial<CompanyConfigPayload>;
-              const remoteTs =
-                typeof data.clientUpdatedAt === 'number'
-                  ? data.clientUpdatedAt
-                  : Date.now();
-              hasRemoteConfigDocRef.current = true;
-              applyRemoteConfig(parsedConfig, remoteTs, !wasLoaded);
-            } catch (parseErr) {
-              console.warn('[Laema Cloud Sync] Invalid config JSON:', parseErr);
+    const attachFirestoreFallback = () => {
+      if (cancelled || postgresBackendActiveRef.current) return;
+      const configRef = doc(db, 'companies', 'dedetimax_config');
+      const compRef = doc(db, 'companies', 'dedetimax');
+
+      unsubConfig = onSnapshot(
+        configRef,
+        (snap) => {
+          if (postgresBackendActiveRef.current) return;
+          const wasLoaded = hasLoadedFirestoreConfigRef.current;
+          hasLoadedFirestoreConfigRef.current = true;
+          if (snap.exists()) {
+            const data = snap.data() as {
+              companyConfig?: string;
+              clientUpdatedAt?: number;
+            };
+            if (data.companyConfig) {
+              try {
+                const parsedConfig = JSON.parse(
+                  data.companyConfig
+                ) as Partial<CompanyConfigPayload>;
+                const remoteTs =
+                  typeof data.clientUpdatedAt === 'number'
+                    ? data.clientUpdatedAt
+                    : Date.now();
+                hasRemoteConfigDocRef.current = true;
+                applyRemoteConfig(parsedConfig, remoteTs, !wasLoaded);
+              } catch (parseErr) {
+                console.warn('[Laema Cloud Sync] Invalid config JSON:', parseErr);
+              }
             }
           }
-        }
-        if (hasLoadedFirestoreWorkspaceRef.current) {
-          hasLoadedRemoteRef.current = true;
-        }
-      },
-      (err) => {
-        console.warn('[Laema Cloud Sync] Firestore config listener warning:', err);
-        hasLoadedFirestoreConfigRef.current = true;
-        if (hasLoadedFirestoreWorkspaceRef.current) {
-          hasLoadedRemoteRef.current = true;
-        }
-      }
-    );
-
-    const unsubWorkspace = onSnapshot(
-      compRef,
-      (snap) => {
-        const wasLoaded = hasLoadedFirestoreWorkspaceRef.current;
-        hasLoadedFirestoreWorkspaceRef.current = true;
-        if (snap.exists()) {
-          const data = snap.data() as {
-            companyWorkspace?: string;
-            clientUpdatedAt?: number;
-          };
-          if (data.companyWorkspace) {
-            try {
-              const remoteCompany = JSON.parse(data.companyWorkspace) as CompanyWorkspace;
-              const remoteTs =
-                typeof data.clientUpdatedAt === 'number'
-                  ? data.clientUpdatedAt
-                  : Date.now();
-              applyRemoteWorkspace(remoteCompany, remoteTs, 'firestore', !wasLoaded);
-            } catch (parseErr) {
-              console.warn('[Laema Cloud Sync] Invalid workspace JSON:', parseErr);
-            }
+          if (hasLoadedFirestoreWorkspaceRef.current) {
+            hasLoadedRemoteRef.current = true;
+          }
+        },
+        (err) => {
+          console.warn('[Laema Cloud Sync] Firestore config listener warning:', err);
+          hasLoadedFirestoreConfigRef.current = true;
+          if (hasLoadedFirestoreWorkspaceRef.current) {
+            hasLoadedRemoteRef.current = true;
           }
         }
-        if (hasLoadedFirestoreConfigRef.current) {
-          hasLoadedRemoteRef.current = true;
-        }
-      },
-      (err) => {
-        console.warn('[Laema Cloud Sync] Firestore workspace listener warning:', err);
-        hasLoadedFirestoreWorkspaceRef.current = true;
-        if (hasLoadedFirestoreConfigRef.current) {
-          hasLoadedRemoteRef.current = true;
-        }
-      }
-    );
+      );
 
-    // Secondary operational cache poll (NEVER overwrites Firestore settings or config!)
-    const fetchOperationalCacheFromServer = () => {
-      if (
-        !hasLoadedFirestoreConfigRef.current ||
-        !hasLoadedFirestoreWorkspaceRef.current
-      ) {
-        return;
-      }
+      unsubWorkspace = onSnapshot(
+        compRef,
+        (snap) => {
+          if (postgresBackendActiveRef.current) return;
+          const wasLoaded = hasLoadedFirestoreWorkspaceRef.current;
+          hasLoadedFirestoreWorkspaceRef.current = true;
+          if (snap.exists()) {
+            const data = snap.data() as {
+              companyWorkspace?: string;
+              clientUpdatedAt?: number;
+            };
+            if (data.companyWorkspace) {
+              try {
+                const remoteCompany = JSON.parse(data.companyWorkspace) as CompanyWorkspace;
+                const remoteTs =
+                  typeof data.clientUpdatedAt === 'number'
+                    ? data.clientUpdatedAt
+                    : Date.now();
+                applyRemoteWorkspace(remoteCompany, remoteTs, 'firestore', !wasLoaded);
+              } catch (parseErr) {
+                console.warn('[Laema Cloud Sync] Invalid workspace JSON:', parseErr);
+              }
+            }
+          }
+          if (hasLoadedFirestoreConfigRef.current) {
+            hasLoadedRemoteRef.current = true;
+          }
+        },
+        (err) => {
+          console.warn('[Laema Cloud Sync] Firestore workspace listener warning:', err);
+          hasLoadedFirestoreWorkspaceRef.current = true;
+          if (hasLoadedFirestoreConfigRef.current) {
+            hasLoadedRemoteRef.current = true;
+          }
+        }
+      );
+    };
+
+    const syncFromBackendServer = (isInitial: boolean) => {
       fetch('/api/workspace', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((res) => {
-          const remoteTs = Number(res?.updatedAt) || 0;
-          if (
-            res &&
-            res.workspace &&
-            res.workspace.id &&
-            remoteTs > lastAppliedFirestoreTsRef.current
+          if (cancelled || !res) {
+            if (isInitial) attachFirestoreFallback();
+            return;
+          }
+
+          if (res.storageEngine === 'postgres') {
+            postgresBackendActiveRef.current = true;
+            if (unsubConfig) {
+              unsubConfig();
+              unsubConfig = null;
+            }
+            if (unsubWorkspace) {
+              unsubWorkspace();
+              unsubWorkspace = null;
+            }
+
+            const remoteTs = Number(res.updatedAt) || 0;
+            const cfgTs = Number(res.configUpdatedAt) || remoteTs;
+
+            if (res.workspace && res.workspace.id) {
+              applyRemoteWorkspace(res.workspace, remoteTs, 'postgres', isInitial);
+            }
+            if (res.config && typeof res.config === 'object') {
+              applyRemoteConfig(res.config, cfgTs, isInitial);
+            }
+
+            hasLoadedFirestoreConfigRef.current = true;
+            hasLoadedFirestoreWorkspaceRef.current = true;
+            hasLoadedRemoteRef.current = true;
+            setCloudSyncStatus('synced');
+
+            // If PostgreSQL is brand-new and empty on first boot, seed it once with current workspace + config
+            if (isInitial && !res.workspace && !res.config) {
+              const nowTs = Date.now();
+              const currentComp = activeCompanyRef.current;
+              const configObj = extractCompanyConfig(currentComp);
+              const { sanitized } = buildSafeCloudWorkspaceJson(currentComp);
+              lastSavedConfigJsonRef.current = JSON.stringify(configObj);
+              lastSavedOperationalJsonRef.current = extractOperationalFingerprint(currentComp);
+              fetch('/api/workspace', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  config: configObj,
+                  workspace: { ...sanitized, logoUrl: currentComp.logoUrl },
+                  updatedAt: nowTs,
+                }),
+              }).catch(() => {});
+            }
+            return;
+          }
+
+          // Disk-only backend (AI Studio preview without DATABASE_URL): attach Firestore fallback
+          if (isInitial) {
+            attachFirestoreFallback();
+          } else if (
+            hasLoadedFirestoreConfigRef.current &&
+            hasLoadedFirestoreWorkspaceRef.current
           ) {
-            applyRemoteWorkspace(res.workspace, remoteTs, 'server', false);
+            const remoteTs = Number(res.updatedAt) || 0;
+            if (
+              res.workspace &&
+              res.workspace.id &&
+              remoteTs > lastAppliedFirestoreTsRef.current
+            ) {
+              applyRemoteWorkspace(res.workspace, remoteTs, 'server', false);
+            }
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (isInitial) attachFirestoreFallback();
+        });
     };
 
-    const pollTimer = window.setInterval(fetchOperationalCacheFromServer, 5000);
+    syncFromBackendServer(true);
+    const pollTimer = window.setInterval(() => syncFromBackendServer(false), 3000);
 
     return () => {
+      cancelled = true;
       window.clearInterval(pollTimer);
-      unsubConfig();
-      unsubWorkspace();
+      if (unsubConfig) unsubConfig();
+      if (unsubWorkspace) unsubWorkspace();
     };
   }, []);
 
-  // Push local state changes to Firestore ONLY after initial load, debounced >= 1.5s, skipping no-ops & respecting quota
+  // Push local state changes to PostgreSQL (or Firestore fallback), debounced, skipping no-ops
   useEffect(() => {
     if (
       !hasLoadedFirestoreConfigRef.current ||
@@ -1189,7 +1260,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const timer = setTimeout(() => {
       const nowTs = Date.now();
-      const nextConfigJson = JSON.stringify(extractCompanyConfig(activeCompany));
+      const configObj = extractCompanyConfig(activeCompany);
+      const nextConfigJson = JSON.stringify(configObj);
       const nextOperationalJson = extractOperationalFingerprint(activeCompany);
 
       const configChanged =
@@ -1207,21 +1279,40 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       lastRemoteUpdatedAtRef.current = nowTs;
       lastAppliedServerTsRef.current = nowTs;
+      if (configChanged) {
+        lastSavedConfigJsonRef.current = nextConfigJson;
+        lastAppliedConfigTsRef.current = nowTs;
+      }
+      if (operationalChanged) {
+        lastSavedOperationalJsonRef.current = nextOperationalJson;
+        lastAppliedFirestoreTsRef.current = nowTs;
+      }
 
-      // Always keep local Express server cache fresh (zero Firestore quota cost)
+      // 1. Always save to backend server (/api/workspace -> PostgreSQL on Railway or local disk cache)
       const { sanitized, json: workspaceJson } = buildSafeCloudWorkspaceJson(activeCompany);
       fetch('/api/workspace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          config: configObj,
           workspace: { ...sanitized, logoUrl: activeCompany.logoUrl },
           updatedAt: nowTs,
         }),
-      }).catch(() => {});
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res) => {
+          if (res?.storageEngine === 'postgres') {
+            postgresBackendActiveRef.current = true;
+            setCloudSyncStatus('synced');
+          }
+        })
+        .catch(() => {});
 
-      // Circuit breaker: if Firestore daily free write quota was already reached, do not flood SDK retry queue
-      if (firestoreQuotaExceededRef.current) {
-        setCloudSyncStatus('local');
+      // 2. When PostgreSQL is active on Railway, completely skip Firebase Firestore (zero quota limits!)
+      if (postgresBackendActiveRef.current || firestoreQuotaExceededRef.current) {
+        if (postgresBackendActiveRef.current) {
+          setCloudSyncStatus('synced');
+        }
         return;
       }
 
@@ -1230,20 +1321,13 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (!firestoreQuotaExceededRef.current) {
             firestoreQuotaExceededRef.current = true;
             setCloudSyncStatus('local');
-            showToast(
-              'Limite diário gratuito do banco na nuvem atingido hoje. Seus dados continuam salvos localmente até a cota reiniciar amanhã.',
-              'warning'
-            );
           }
           return;
         }
         console.warn(`[Laema Cloud Sync] Failed to write ${label} to Firestore:`, err);
       };
 
-      // 1. Save ONLY compact durable config to companies/dedetimax_config when config actually changed
       if (configChanged) {
-        lastSavedConfigJsonRef.current = nextConfigJson;
-        lastAppliedConfigTsRef.current = nowTs;
         hasRemoteConfigDocRef.current = true;
         const configRef = doc(db, 'companies', 'dedetimax_config');
         setDoc(
@@ -1259,10 +1343,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .catch((err) => handleQuotaOrWriteError(err, 'config'));
       }
 
-      // 2. Save operational workspace to companies/dedetimax ONLY when operational data actually changed
       if (operationalChanged) {
-        lastSavedOperationalJsonRef.current = nextOperationalJson;
-        lastAppliedFirestoreTsRef.current = nowTs;
         const compRef = doc(db, 'companies', 'dedetimax');
         setDoc(
           compRef,
@@ -1276,7 +1357,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .then(() => setCloudSyncStatus('synced'))
           .catch((err) => handleQuotaOrWriteError(err, 'workspace'));
       }
-    }, 1500);
+    }, 800);
 
     return () => clearTimeout(timer);
   }, [activeCompany]);
@@ -2146,7 +2227,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
-      if (user && user.emailVerified) {
+      if (user && user.emailVerified && !postgresBackendActiveRef.current) {
         try {
           const userRef = doc(db, 'users', user.uid);
           const snap = await getDoc(userRef);
@@ -2169,7 +2250,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
           }
         }
-      } else {
+      } else if (!postgresBackendActiveRef.current) {
         setCloudSyncStatus('local');
       }
     });
@@ -2326,21 +2407,24 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCloudSyncStatus('syncing');
     try {
       const nowTs = Date.now();
-      const nextConfigJson = JSON.stringify(extractCompanyConfig(activeCompany));
+      const configObj = extractCompanyConfig(activeCompany);
+      const nextConfigJson = JSON.stringify(configObj);
       const nextOperationalJson = extractOperationalFingerprint(activeCompany);
       const { sanitized, json: workspaceJson } = buildSafeCloudWorkspaceJson(activeCompany);
 
-      // Always save to server-side disk cache first
-      await fetch('/api/workspace', {
+      // 1. Save to backend (/api/workspace -> PostgreSQL on Railway or local disk cache)
+      const serverRes = await fetch('/api/workspace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          config: configObj,
           workspace: { ...sanitized, logoUrl: activeCompany.logoUrl },
           updatedAt: nowTs,
         }),
-      }).catch(() => {});
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
 
-      firestoreQuotaExceededRef.current = false;
       lastRemoteUpdatedAtRef.current = nowTs;
       lastAppliedConfigTsRef.current = nowTs;
       lastAppliedFirestoreTsRef.current = nowTs;
@@ -2351,7 +2435,19 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hasPendingLocalConfigEditRef.current = false;
       hasPendingLocalWorkspaceEditRef.current = false;
 
-      // 1. Save durable company config & automatic messages to companies/dedetimax_config
+      if (serverRes?.storageEngine === 'postgres' || postgresBackendActiveRef.current) {
+        postgresBackendActiveRef.current = true;
+        setCloudSyncStatus('synced');
+        showToast(
+          'Configurações, mensagens automáticas e dados salvos no PostgreSQL com sucesso!',
+          'success'
+        );
+        return;
+      }
+
+      firestoreQuotaExceededRef.current = false;
+
+      // 2. Fallback: Save durable company config & operational workspace to Firestore
       const sharedConfigRef = doc(db, 'companies', 'dedetimax_config');
       await setDoc(
         sharedConfigRef,
@@ -2363,7 +2459,6 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         { merge: true }
       );
 
-      // 2. Save operational workspace to companies/dedetimax
       const sharedCompRef = doc(db, 'companies', 'dedetimax');
       await setDoc(
         sharedCompRef,
@@ -2385,8 +2480,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (isFirestoreQuotaError(error)) {
         firestoreQuotaExceededRef.current = true;
         showToast(
-          'Limite diário gratuito de gravações no Firestore foi atingido hoje. A cota reinicia automaticamente amanhã (ou ao fazer upgrade do banco).',
-          'warning'
+          'Dados salvos no servidor local! (Limite diário gratuito do Firebase atingido hoje).',
+          'info'
         );
       } else {
         console.error('Erro ao sincronizar na nuvem:', error);

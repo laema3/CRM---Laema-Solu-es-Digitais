@@ -196,14 +196,13 @@ export const isSectionAllowedForUser = (
   sectionId?: SectionId | null
 ): boolean => {
   if (!user || !sectionId) return false;
-  // Every user can access 'setores' (Setores e usuários) to view their own user and change their own password
-  if (sectionId === 'setores') return true;
-  if (user.allowedSections && Array.isArray(user.allowedSections)) {
-    return user.allowedSections.includes(sectionId);
-  }
   if (user.role === 'master') {
     return true;
   }
+  if (user.allowedSections && Array.isArray(user.allowedSections)) {
+    return user.allowedSections.includes(sectionId);
+  }
+  if (sectionId === 'setores') return true;
   if (user.role === 'administrativo') {
     return DEFAULT_ADMIN_SECTIONS.includes(sectionId);
   }

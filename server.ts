@@ -16,6 +16,12 @@ import type { Contact as BaileysContact, WASocket } from '@whiskeysockets/bailey
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { registerMetaRoutes } from './server/metaIntegration.ts';
+import {
+  initPostgresStore,
+  isPostgresReady,
+  pgGetRecord,
+  pgSetRecord,
+} from './server/postgresStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -180,8 +186,51 @@ function isValidTargetJid(jid: string): boolean {
 
 let lastOwnerPhone: string | null = null;
 
-function loadPersistedContacts(): void {
+function applyParsedContactsPayload(parsed: {
+  ownerPhone?: string | null;
+  contacts?: SyncedWaContact[];
+  lidToPn?: [string, string][];
+}): void {
+  if (typeof parsed.ownerPhone === 'string' && parsed.ownerPhone.trim()) {
+    lastOwnerPhone = parsed.ownerPhone.trim();
+  }
+  if (Array.isArray(parsed.lidToPn)) {
+    for (const [lid, pn] of parsed.lidToPn) {
+      if (/^\d+$/.test(lid) && /^\d+$/.test(pn)) {
+        lidToPnMap.set(lid, pn);
+      }
+    }
+  }
+  if (Array.isArray(parsed.contacts)) {
+    for (const ct of parsed.contacts) {
+      if (ct && typeof ct.id === 'string' && typeof ct.jid === 'string') {
+        const normalizedPhone = ct.phone ? formatBrPhone(ct.phone) : ct.phone;
+        const normalizedName =
+          ct.name && ct.name === ct.phone ? normalizedPhone : ct.name;
+        contactsStore.set(ct.id, {
+          ...ct,
+          phone: normalizedPhone,
+          name: normalizedName,
+        });
+      }
+    }
+  }
+  state.contactsCount = contactsStore.size;
+}
+
+async function loadPersistedContacts(): Promise<void> {
   try {
+    if (isPostgresReady()) {
+      const pgRec = await pgGetRecord<{
+        ownerPhone?: string | null;
+        contacts?: SyncedWaContact[];
+        lidToPn?: [string, string][];
+      }>('wa_contacts');
+      if (pgRec && pgRec.payload) {
+        applyParsedContactsPayload(pgRec.payload);
+        return;
+      }
+    }
     if (!fs.existsSync(CONTACTS_FILE)) return;
     const raw = fs.readFileSync(CONTACTS_FILE, 'utf8');
     const parsed = JSON.parse(raw) as {
@@ -189,38 +238,30 @@ function loadPersistedContacts(): void {
       contacts?: SyncedWaContact[];
       lidToPn?: [string, string][];
     };
-    if (typeof parsed.ownerPhone === 'string' && parsed.ownerPhone.trim()) {
-      lastOwnerPhone = parsed.ownerPhone.trim();
-    }
-    if (Array.isArray(parsed.lidToPn)) {
-      for (const [lid, pn] of parsed.lidToPn) {
-        if (/^\d+$/.test(lid) && /^\d+$/.test(pn)) {
-          lidToPnMap.set(lid, pn);
-        }
-      }
-    }
-    if (Array.isArray(parsed.contacts)) {
-      for (const ct of parsed.contacts) {
-        if (ct && typeof ct.id === 'string' && typeof ct.jid === 'string') {
-          const normalizedPhone = ct.phone ? formatBrPhone(ct.phone) : ct.phone;
-          const normalizedName =
-            ct.name && ct.name === ct.phone ? normalizedPhone : ct.name;
-          contactsStore.set(ct.id, {
-            ...ct,
-            phone: normalizedPhone,
-            name: normalizedName,
-          });
-        }
-      }
-    }
-    state.contactsCount = contactsStore.size;
+    applyParsedContactsPayload(parsed);
   } catch (err) {
     console.error('[Baileys] Failed to load persisted contacts:', err);
   }
 }
 
-function loadPersistedFollowUps(): void {
+async function loadPersistedFollowUps(): Promise<void> {
   try {
+    if (isPostgresReady()) {
+      const pgRec = await pgGetRecord<{ jobs?: ScheduledFollowUpJob[] }>('wa_followups');
+      if (pgRec && pgRec.payload && Array.isArray(pgRec.payload.jobs)) {
+        for (const job of pgRec.payload.jobs) {
+          if (
+            job &&
+            typeof job.id === 'string' &&
+            typeof job.message === 'string' &&
+            typeof job.scheduledAt === 'number'
+          ) {
+            scheduledFollowUps.set(job.id, job);
+          }
+        }
+        return;
+      }
+    }
     if (!fs.existsSync(FOLLOWUPS_FILE)) return;
     const raw = fs.readFileSync(FOLLOWUPS_FILE, 'utf8');
     const parsed = JSON.parse(raw) as { jobs?: ScheduledFollowUpJob[] };
@@ -248,7 +289,11 @@ function persistFollowUps(): void {
     const jobs = Array.from(scheduledFollowUps.values())
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 500);
-    fs.writeFileSync(FOLLOWUPS_FILE, JSON.stringify({ jobs }), 'utf8');
+    const payload = { jobs };
+    fs.writeFileSync(FOLLOWUPS_FILE, JSON.stringify(payload), 'utf8');
+    if (isPostgresReady()) {
+      void pgSetRecord('wa_followups', payload, Date.now());
+    }
   } catch (err) {
     console.error('[Baileys] Failed to persist follow-ups:', err);
   }
@@ -331,6 +376,9 @@ function schedulePersistContacts(): void {
         lidToPn: Array.from(lidToPnMap.entries()).slice(-5000),
       };
       fs.writeFileSync(CONTACTS_FILE, JSON.stringify(payload), 'utf8');
+      if (isPostgresReady()) {
+        void pgSetRecord('wa_contacts', payload, Date.now());
+      }
     } catch (err) {
       console.error('[Baileys] Failed to persist contacts:', err);
     }
@@ -1321,8 +1369,9 @@ function requireSameOriginClient(
 }
 
 async function bootstrap(): Promise<void> {
-  loadPersistedContacts();
-  loadPersistedFollowUps();
+  await initPostgresStore();
+  await loadPersistedContacts();
+  await loadPersistedFollowUps();
 
   const WORKSPACE_FILE = path.join(DATA_DIR, 'workspace.json');
 
@@ -1337,35 +1386,95 @@ async function bootstrap(): Promise<void> {
     })
   );
 
-  // --- Shared Workspace Sync across all computers ---
-  app.get('/api/workspace', (_req: Request, res: Response) => {
+  // --- Shared Workspace Sync across all computers (PostgreSQL on Railway + Disk fallback) ---
+  app.get('/api/workspace', async (_req: Request, res: Response) => {
+    const storageEngine = isPostgresReady() ? 'postgres' : 'disk';
     try {
+      if (isPostgresReady()) {
+        const [wsRec, cfgRec] = await Promise.all([
+          pgGetRecord<Record<string, unknown>>('company_workspace'),
+          pgGetRecord<Record<string, unknown>>('company_config'),
+        ]);
+
+        if (wsRec?.payload || cfgRec?.payload) {
+          const mergedWorkspace = wsRec?.payload
+            ? {
+                ...wsRec.payload,
+                ...(cfgRec?.payload || {}),
+              }
+            : null;
+          const updatedAt = Math.max(wsRec?.updatedAt || 0, cfgRec?.updatedAt || 0);
+          res.json({
+            workspace: mergedWorkspace,
+            config: cfgRec?.payload || null,
+            updatedAt,
+            configUpdatedAt: cfgRec?.updatedAt || updatedAt,
+            storageEngine: 'postgres',
+          });
+          return;
+        }
+      }
+
       if (fs.existsSync(WORKSPACE_FILE)) {
         const raw = fs.readFileSync(WORKSPACE_FILE, 'utf8');
-        res.json(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        res.json({
+          ...parsed,
+          storageEngine,
+        });
         return;
       }
-      res.json({ workspace: null, updatedAt: 0 });
+      res.json({ workspace: null, config: null, updatedAt: 0, storageEngine });
     } catch {
-      res.json({ workspace: null, updatedAt: 0 });
+      res.json({ workspace: null, config: null, updatedAt: 0, storageEngine });
     }
   });
 
-  app.post('/api/workspace', (req: Request, res: Response) => {
+  app.post('/api/workspace', async (req: Request, res: Response) => {
+    const storageEngine = isPostgresReady() ? 'postgres' : 'disk';
     try {
-      const body = req.body as { workspace?: unknown; updatedAt?: number } | undefined;
-      if (!body || !body.workspace || typeof body.workspace !== 'object') {
-        res.status(400).json({ error: 'Workspace inválido.' });
+      const body = req.body as
+        | {
+            workspace?: Record<string, unknown>;
+            config?: Record<string, unknown>;
+            updatedAt?: number;
+          }
+        | undefined;
+      if (
+        !body ||
+        ((!body.workspace || typeof body.workspace !== 'object') &&
+          (!body.config || typeof body.config !== 'object'))
+      ) {
+        res.status(400).json({ error: 'Payload inválido.' });
         return;
       }
       const updatedAt = typeof body.updatedAt === 'number' ? body.updatedAt : Date.now();
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(
-        WORKSPACE_FILE,
-        JSON.stringify({ workspace: body.workspace, updatedAt }),
-        'utf8'
-      );
-      res.json({ ok: true, updatedAt });
+
+      if (isPostgresReady()) {
+        const tasks: Promise<boolean>[] = [];
+        if (body.config && typeof body.config === 'object') {
+          tasks.push(pgSetRecord('company_config', body.config, updatedAt));
+        }
+        if (body.workspace && typeof body.workspace === 'object') {
+          tasks.push(pgSetRecord('company_workspace', body.workspace, updatedAt));
+        }
+        await Promise.all(tasks);
+      }
+
+      if (body.workspace && typeof body.workspace === 'object') {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(
+          WORKSPACE_FILE,
+          JSON.stringify({
+            workspace: body.workspace,
+            config: body.config || null,
+            updatedAt,
+          }),
+          'utf8'
+        );
+      }
+
+      res.json({ ok: true, updatedAt, storageEngine });
     } catch {
       res.status(500).json({ error: 'Falha ao salvar workspace no servidor.' });
     }
