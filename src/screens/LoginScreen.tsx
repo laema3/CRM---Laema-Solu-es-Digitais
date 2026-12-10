@@ -84,37 +84,13 @@ export const LoginScreen: React.FC = () => {
           </button>
         </form>
 
-        <div className="pt-4 border-t border-slate-100">
-          <div className="text-[11px] font-semibold text-slate-500 mb-2">
-            Usuários cadastrados no sistema (clique para preencher):
-          </div>
-          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-            {activeCompany.users.map((u) => (
-              <button
-                key={u.id}
-                type="button"
-                onClick={() => {
-                  setEmail(u.email);
-                  setPassword(u.password || '123456');
-                }}
-                className="w-full text-left p-2 rounded-lg bg-slate-50 hover:bg-purple-50/60 border border-slate-200/80 transition-colors flex items-center justify-between text-xs"
-              >
-                <div className="truncate pr-2">
-                  <span className="font-semibold text-slate-800">{u.name}</span>
-                  <span className="text-slate-400 ml-1.5">({u.email})</span>
-                </div>
-                <span className="text-[10px] font-semibold text-[#6D28D9] bg-purple-100/60 px-2 py-0.5 rounded shrink-0">
-                  {u.role === 'master'
-                    ? 'Master'
-                    : u.role === 'administrativo'
-                    ? 'Administrativo'
-                    : 'Atendente'}
-                </span>
-              </button>
-            ))}
-          </div>
+        <div className="pt-2 text-center">
+          <p className="text-[11px] text-slate-400">
+            Acesso restrito a colaboradores autorizados da {activeCompany.name}.
+          </p>
         </div>
       </div>
     </div>
   );
 };
+
