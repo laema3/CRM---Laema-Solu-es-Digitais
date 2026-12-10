@@ -4,6 +4,7 @@ import {
   Building2,
   Calendar,
   CalendarClock,
+  CheckCircle2,
   Clock,
   Download,
   FileText,
@@ -24,6 +25,7 @@ import {
   ALL_MENU_SECTIONS,
   BusinessHoursConfig,
   CompanyNiche,
+  DEFAULT_CLOSING_REASONS,
   PROTECTED_MENU_SECTIONS,
   SectionId,
   UserRole,
@@ -40,6 +42,7 @@ type ConfigTab =
   | 'empresa'
   | 'menu'
   | 'horarios'
+  | 'motivos'
   | 'convites'
   | 'etiquetas'
   | 'followup'
@@ -110,6 +113,10 @@ export const ConfiguracoesScreen: React.FC = () => {
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#6D28D9');
 
+  // Closing reason form
+  const [newReasonLabel, setNewReasonLabel] = useState('');
+  const [newReasonColor, setNewReasonColor] = useState('#16A34A');
+
   // Quick reply form
   const [qrShortcut, setQrShortcut] = useState('/');
   const [qrTitle, setQrTitle] = useState('');
@@ -128,6 +135,7 @@ export const ConfiguracoesScreen: React.FC = () => {
     { id: 'empresa', label: 'Dados da empresa', icon: Building2 },
     { id: 'menu', label: 'Menu e módulos', icon: LayoutGrid },
     { id: 'horarios', label: 'Horários de atendimento', icon: Clock },
+    { id: 'motivos', label: 'Motivos de fechamento', icon: CheckCircle2 },
     { id: 'convites', label: 'Usuários e convites', icon: Mail },
     { id: 'etiquetas', label: 'Etiquetas', icon: Tag },
     { id: 'followup', label: 'Regras de follow-up', icon: CalendarClock },
@@ -345,6 +353,52 @@ export const ConfiguracoesScreen: React.FC = () => {
       ...comp,
       tags: comp.tags.filter((t) => t.id !== id),
     }));
+  };
+
+  const currentClosingReasons =
+    Array.isArray(activeCompany.closingReasons) &&
+    activeCompany.closingReasons.length > 0
+      ? activeCompany.closingReasons
+      : DEFAULT_CLOSING_REASONS;
+
+  const handleAddClosingReason = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newReasonLabel.trim();
+    if (!label) return;
+    updateActiveCompany((comp) => {
+      const existing =
+        Array.isArray(comp.closingReasons) && comp.closingReasons.length > 0
+          ? comp.closingReasons
+          : DEFAULT_CLOSING_REASONS;
+      return {
+        ...comp,
+        closingReasons: [
+          ...existing,
+          { id: `cr-${Date.now()}`, label, color: newReasonColor },
+        ],
+      };
+    });
+    logAudit(`Adicionou motivo de fechamento: ${label}`, activeCompany.name);
+    setNewReasonLabel('');
+    showToast(`Motivo "${label}" salvo na nuvem!`, 'success');
+  };
+
+  const handleRemoveClosingReason = (id: string) => {
+    if (currentClosingReasons.length <= 1) {
+      showToast('Mantenha pelo menos 1 motivo de fechamento cadastrado.', 'warning');
+      return;
+    }
+    updateActiveCompany((comp) => {
+      const existing =
+        Array.isArray(comp.closingReasons) && comp.closingReasons.length > 0
+          ? comp.closingReasons
+          : DEFAULT_CLOSING_REASONS;
+      return {
+        ...comp,
+        closingReasons: existing.filter((r) => r.id !== id),
+      };
+    });
+    showToast('Motivo de fechamento removido.', 'info');
   };
 
   const handleAddQuickReply = (e: React.FormEvent) => {
@@ -1633,6 +1687,75 @@ export const ConfiguracoesScreen: React.FC = () => {
                   <Save className="w-4 h-4" />
                   Salvar personalização do menu
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Motivos de fechamento de atendimento */}
+          {tab === 'motivos' && (
+            <div className="space-y-5">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Motivos de fechamento de atendimento
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Estes motivos aparecem na tela de confirmação sempre que um colaborador clicar em &quot;Finalizar&quot; na Caixa de entrada.
+                </p>
+              </div>
+
+              <form
+                onSubmit={handleAddClosingReason}
+                className="flex flex-wrap items-center gap-2.5"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newReasonLabel}
+                  onChange={(e) => setNewReasonLabel(e.target.value)}
+                  placeholder="Novo motivo (ex.: Guia fiscal enviada, Orçamento aprovado...)"
+                  className="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  type="color"
+                  value={newReasonColor}
+                  onChange={(e) => setNewReasonColor(e.target.value)}
+                  className="w-10 h-9 rounded-lg border border-slate-300 cursor-pointer"
+                  title="Cor do motivo"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  Adicionar motivo
+                </button>
+              </form>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {currentClosingReasons.map((reason) => (
+                  <div
+                    key={reason.id}
+                    className="flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-slate-200 bg-[#F4F6F8]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: reason.color }}
+                      />
+                      <span className="text-xs font-semibold text-slate-800 truncate">
+                        {reason.label}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveClosingReason(reason.id)}
+                      className="text-slate-400 hover:text-red-600 p-1 rounded"
+                      title="Remover motivo"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
           )}

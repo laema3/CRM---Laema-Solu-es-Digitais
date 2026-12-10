@@ -39,6 +39,7 @@ import {
   SectionId,
   TeamUser,
   ALL_MENU_SECTIONS,
+  DEFAULT_CLOSING_REASONS,
   DEFAULT_MASTER_SECTIONS,
   DEFAULT_ATENDENTE_SECTIONS,
   isSectionAllowedForUser,
@@ -533,6 +534,10 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
     settings: rawComp.settings
       ? { ...INITIAL_COMPANY.settings, ...rawComp.settings }
       : INITIAL_COMPANY.settings,
+    closingReasons:
+      Array.isArray(rawComp.closingReasons) && rawComp.closingReasons.length > 0
+        ? rawComp.closingReasons
+        : DEFAULT_CLOSING_REASONS,
   };
 }
 
@@ -652,6 +657,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     | 'followupRules'
     | 'customMenuLabels'
     | 'disabledSections'
+    | 'closingReasons'
     | 'invites'
   >;
 
@@ -677,6 +683,10 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       followupRules: comp.followupRules,
       customMenuLabels: comp.customMenuLabels,
       disabledSections: comp.disabledSections,
+      closingReasons:
+        Array.isArray(comp.closingReasons) && comp.closingReasons.length > 0
+          ? comp.closingReasons
+          : DEFAULT_CLOSING_REASONS,
       invites: comp.invites,
     };
   };
@@ -834,6 +844,11 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           remoteConfig.disabledSections !== undefined
             ? remoteConfig.disabledSections
             : prev.disabledSections,
+        closingReasons:
+          Array.isArray(remoteConfig.closingReasons) &&
+          remoteConfig.closingReasons.length > 0
+            ? remoteConfig.closingReasons
+            : prev.closingReasons || DEFAULT_CLOSING_REASONS,
         invites: Array.isArray(remoteConfig.invites) ? remoteConfig.invites : prev.invites,
       });
 

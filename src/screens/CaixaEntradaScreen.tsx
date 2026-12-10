@@ -31,7 +31,11 @@ import {
   NICHE_META,
   SERVICE_VIDEO_THUMB_URL,
 } from '../data/seedData';
-import { ChannelType, ChatMessage } from '../types/crm';
+import {
+  ChannelType,
+  ChatMessage,
+  DEFAULT_CLOSING_REASONS,
+} from '../types/crm';
 import {
   computeFollowUpGroup,
   downloadFile,
@@ -138,6 +142,14 @@ export const CaixaEntradaScreen: React.FC = () => {
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [showMobileDetails, setShowMobileDetails] = useState(false);
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
+
+  // Closing reason modal states
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [selectedCloseReasonId, setSelectedCloseReasonId] = useState('');
+  const [closeNote, setCloseNote] = useState('');
+  const [addingInlineReason, setAddingInlineReason] = useState(false);
+  const [inlineReasonLabel, setInlineReasonLabel] = useState('');
+  const [inlineReasonColor, setInlineReasonColor] = useState('#6D28D9');
 
   // Interactive media playback states
   const [playingMediaId, setPlayingMediaId] = useState<string | null>(null);
@@ -817,17 +829,32 @@ export const CaixaEntradaScreen: React.FC = () => {
     showToast(`Conversa transferida para ${targetSector?.name} (${agentLabel}).`, 'success');
   };
 
+  const availableClosingReasons = useMemo(
+    () =>
+      Array.isArray(activeCompany.closingReasons) &&
+      activeCompany.closingReasons.length > 0
+        ? activeCompany.closingReasons
+        : DEFAULT_CLOSING_REASONS,
+    [activeCompany.closingReasons]
+  );
+
   const handleToggleFinish = () => {
     if (!activeConversation) return;
     const isFinished = activeConversation.status === 'finalizada';
-    const nextStatus = isFinished ? 'aberta' : 'finalizada';
+    if (!isFinished) {
+      setSelectedCloseReasonId('');
+      setCloseNote('');
+      setAddingInlineReason(false);
+      setInlineReasonLabel('');
+      setCloseModalOpen(true);
+      return;
+    }
+
     const sysMsg: ChatMessage = {
       id: `sys-${Date.now()}`,
       sender: 'system',
       type: 'system',
-      text: isFinished
-        ? `Conversa reaberta por ${activeUser.name}.`
-        : `Atendimento finalizado por ${activeUser.name}.`,
+      text: `Conversa reaberta por ${activeUser.name}.`,
       timestamp: formatCurrentTime(),
     };
     updateActiveCompany((comp) => ({
@@ -836,7 +863,7 @@ export const CaixaEntradaScreen: React.FC = () => {
         c.id === activeConversation.id
           ? {
               ...c,
-              status: nextStatus,
+              status: 'aberta',
               unanswered: false,
               claimedByAssignee: false,
               messages: [...c.messages, sysMsg],
@@ -844,10 +871,87 @@ export const CaixaEntradaScreen: React.FC = () => {
           : c
       ),
     }));
-    showToast(
-      isFinished ? 'Conversa reaberta.' : 'Atendimento finalizado com sucesso.',
-      'success'
+    if (activeContact) {
+      logAudit('Reabriu atendimento', activeContact.name);
+    }
+    showToast('Conversa reaberta.', 'success');
+  };
+
+  const handleAddInlineClosingReason = () => {
+    const label = inlineReasonLabel.trim();
+    if (!label) return;
+    const newId = `cr-${Date.now()}`;
+    updateActiveCompany((comp) => {
+      const current =
+        Array.isArray(comp.closingReasons) && comp.closingReasons.length > 0
+          ? comp.closingReasons
+          : DEFAULT_CLOSING_REASONS;
+      return {
+        ...comp,
+        closingReasons: [
+          ...current,
+          { id: newId, label, color: inlineReasonColor },
+        ],
+      };
+    });
+    setSelectedCloseReasonId(newId);
+    setInlineReasonLabel('');
+    setAddingInlineReason(false);
+    showToast(`Motivo "${label}" adicionado e selecionado!`, 'success');
+  };
+
+  const handleConfirmFinishWithReason = () => {
+    if (!activeConversation) return;
+    const chosen = availableClosingReasons.find(
+      (r) => r.id === selectedCloseReasonId
     );
+    if (!chosen) {
+      showToast('Selecione um motivo de fechamento para finalizar.', 'warning');
+      return;
+    }
+
+    const trimmedNote = closeNote.trim();
+    const closedAtTime = formatCurrentTime();
+    const sysMsg: ChatMessage = {
+      id: `sys-${Date.now()}`,
+      sender: 'system',
+      type: 'system',
+      text: `Atendimento finalizado por ${activeUser.name} · Motivo: ${chosen.label}${
+        trimmedNote ? ` (${trimmedNote})` : ''
+      }.`,
+      timestamp: closedAtTime,
+    };
+
+    updateActiveCompany((comp) => ({
+      ...comp,
+      conversations: comp.conversations.map((c) =>
+        c.id === activeConversation.id
+          ? {
+              ...c,
+              status: 'finalizada',
+              unanswered: false,
+              claimedByAssignee: false,
+              closingReason: chosen.label,
+              closingNote: trimmedNote || undefined,
+              closedAt: closedAtTime,
+              closedBy: activeUser.name,
+              messages: [...c.messages, sysMsg],
+            }
+          : c
+      ),
+    }));
+
+    if (activeContact) {
+      logAudit(
+        `Finalizou atendimento — Motivo: ${chosen.label}`,
+        activeContact.name
+      );
+    }
+
+    setCloseModalOpen(false);
+    setSelectedCloseReasonId('');
+    setCloseNote('');
+    showToast(`Atendimento finalizado (${chosen.label}).`, 'success');
   };
 
   const handleSaveNotes = () => {
@@ -1141,8 +1245,15 @@ export const CaixaEntradaScreen: React.FC = () => {
                         activeCompany.settings.lgpdMaskPhone
                       )}
                     </h2>
-                    <div className="text-xs text-slate-500 truncate mt-0.5">
-                      Setor {activeSector?.name || 'Comercial'}
+                    <div className="text-xs text-slate-500 truncate mt-0.5 flex items-center gap-1.5 flex-wrap">
+                      <span>Setor {activeSector?.name || 'Comercial'}</span>
+                      {activeConversation.status === 'finalizada' &&
+                        activeConversation.closingReason && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            {activeConversation.closingReason}
+                          </span>
+                        )}
                     </div>
                   </div>
                 </div>
@@ -2195,6 +2306,170 @@ export const CaixaEntradaScreen: React.FC = () => {
             <p className="text-[11px] text-slate-500">
               A duração da chamada será registrada automaticamente no histórico do chat ao encerrar.
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Motivo de Fechamento do Atendimento */}
+      {closeModalOpen && activeConversation && activeContact && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4"
+          onClick={() => setCloseModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-[#6D28D9] shrink-0" />
+                  Finalizar atendimento
+                </h3>
+                <p className="text-xs text-slate-500 truncate mt-0.5">
+                  {activeContact.name} · Setor {activeSector?.name || 'Comercial'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCloseModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                aria-label="Fechar janela"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              <div>
+                <div className="flex items-center justify-between mb-2.5">
+                  <label className="text-xs font-bold text-slate-800">
+                    Clique no motivo de fechamento
+                  </label>
+                  {(activeUser.role === 'master' ||
+                    activeUser.role === 'administrativo') && (
+                    <button
+                      type="button"
+                      onClick={() => setAddingInlineReason((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6D28D9] hover:text-[#5B21B6]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {addingInlineReason ? 'Cancelar novo motivo' : 'Novo motivo'}
+                    </button>
+                  )}
+                </div>
+
+                {addingInlineReason && (
+                  <div className="mb-3 p-3 rounded-xl border border-purple-200 bg-purple-50/50 flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={inlineReasonLabel}
+                      onChange={(e) => setInlineReasonLabel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddInlineClosingReason();
+                        }
+                      }}
+                      placeholder="Ex.: Guia DAS enviada / Reunião agendada"
+                      className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-[#6D28D9]"
+                    />
+                    <input
+                      type="color"
+                      value={inlineReasonColor}
+                      onChange={(e) => setInlineReasonColor(e.target.value)}
+                      className="w-8 h-8 rounded-lg border border-slate-300 cursor-pointer bg-white"
+                      title="Cor do motivo"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddInlineClosingReason}
+                      className="px-3 py-1.5 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold"
+                    >
+                      Adicionar
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {availableClosingReasons.map((reason) => {
+                    const isSelected = selectedCloseReasonId === reason.id;
+                    return (
+                      <button
+                        key={reason.id}
+                        type="button"
+                        onClick={() => setSelectedCloseReasonId(reason.id)}
+                        className={`text-left px-3.5 py-3 rounded-xl border transition-all flex items-center justify-between gap-2.5 ${
+                          isSelected
+                            ? 'border-[#6D28D9] bg-purple-50/80 ring-2 ring-[#6D28D9]/20'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{ backgroundColor: reason.color }}
+                          />
+                          <span
+                            className={`text-xs font-semibold leading-snug ${
+                              isSelected ? 'text-[#5B21B6]' : 'text-slate-800'
+                            }`}
+                          >
+                            {reason.label}
+                          </span>
+                        </div>
+                        {isSelected && (
+                          <Check className="w-4 h-4 text-[#6D28D9] shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Observação do fechamento (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={closeNote}
+                  onChange={(e) => setCloseNote(e.target.value)}
+                  placeholder="Ex.: Cliente recebeu o documento fiscal e confirmou o recebimento..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/20 focus:border-[#6D28D9]"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-3">
+              <span className="text-[11px] text-slate-500">
+                {selectedCloseReasonId
+                  ? 'Pronto para registrar no histórico.'
+                  : 'Escolha um motivo acima para liberar o fechamento.'}
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setCloseModalOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedCloseReasonId}
+                  onClick={handleConfirmFinishWithReason}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    selectedCloseReasonId
+                      ? 'bg-[#6D28D9] hover:bg-[#5B21B6] text-white shadow-2xs'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Confirmar fechamento
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

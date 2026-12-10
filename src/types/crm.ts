@@ -224,6 +224,22 @@ export interface TagItem {
   color: string;
 }
 
+export interface ClosingReasonItem {
+  id: string;
+  label: string;
+  color: string;
+}
+
+export const DEFAULT_CLOSING_REASONS: ClosingReasonItem[] = [
+  { id: 'cr-resolvido', label: 'Resolvido / Atendimento concluído', color: '#16A34A' },
+  { id: 'cr-venda', label: 'Venda / Orçamento aprovado', color: '#6D28D9' },
+  { id: 'cr-documento', label: 'Documento / Guia enviada', color: '#2563EB' },
+  { id: 'cr-sem-retorno', label: 'Sem retorno do cliente', color: '#D97706' },
+  { id: 'cr-desistencia', label: 'Desistência / Não fechou', color: '#DC2626' },
+  { id: 'cr-engano', label: 'Contato engano / Spam', color: '#64748B' },
+  { id: 'cr-outro', label: 'Outro motivo', color: '#0D9488' },
+];
+
 export interface Contact {
   id: string;
   name: string;
@@ -275,6 +291,10 @@ export interface Conversation {
   durationMinutes: number;
   firstResponseMinutes: number;
   transfersCount: number;
+  closingReason?: string;
+  closingNote?: string;
+  closedAt?: string;
+  closedBy?: string;
   messages: ChatMessage[];
 }
 
@@ -475,4 +495,5 @@ export interface CompanyWorkspace {
   contactsResetEpoch?: number;
   disabledSections?: SectionId[];
   customMenuLabels?: Partial<Record<SectionId, string>>;
+  closingReasons?: ClosingReasonItem[];
 }

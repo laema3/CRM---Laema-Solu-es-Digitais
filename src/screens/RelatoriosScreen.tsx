@@ -381,18 +381,23 @@ export const RelatoriosScreen: React.FC = () => {
                     <td className="py-3 px-4 text-xs text-right text-slate-700 tabular-nums">
                       {conv.durationMinutes} min
                     </td>
-                    <td className="py-3 px-4 text-xs capitalize">
+                    <td className="py-3 px-4 text-xs">
                       <span
-                        className={
+                        className={`capitalize ${
                           conv.status === 'finalizada'
                             ? 'text-emerald-700 font-semibold'
                             : conv.status === 'aguardando'
                             ? 'text-amber-700 font-semibold'
                             : 'text-blue-700 font-semibold'
-                        }
+                        }`}
                       >
                         {conv.status}
                       </span>
+                      {conv.status === 'finalizada' && conv.closingReason && (
+                        <div className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[190px]" title={conv.closingReason}>
+                          {conv.closingReason}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
@@ -424,6 +429,12 @@ export const RelatoriosScreen: React.FC = () => {
                 <p className="text-xs text-slate-500 tabular-nums">
                   Iniciada em {inspectConv.startedAt} · {inspectConv.durationMinutes} min
                 </p>
+                {inspectConv.closingReason && (
+                  <p className="text-[11px] font-medium text-emerald-700 mt-1">
+                    Motivo de fechamento: {inspectConv.closingReason}
+                    {inspectConv.closingNote ? ` — ${inspectConv.closingNote}` : ''}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
