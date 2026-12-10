@@ -138,7 +138,20 @@ function extractDigits(raw: string): string {
 }
 
 function formatBrPhone(rawJidOrDigits: string): string {
-  const digits = extractDigits(rawJidOrDigits);
+  let digits = extractDigits(rawJidOrDigits);
+  // WhatsApp JIDs for Brazilian DDDs >= 30 omit the 9th digit on mobile numbers (12 digits: 55 + DD + [6-9]XXXXXXX).
+  // Restore the mandatory 9th digit so telephone/VoIP calls can complete on Brazilian carriers.
+  if (
+    digits.startsWith('55') &&
+    digits.length === 12 &&
+    /^[6-9]$/.test(digits[4])
+  ) {
+    digits = `${digits.slice(0, 4)}9${digits.slice(4)}`;
+  } else if (digits.length === 10 && /^[6-9]$/.test(digits[2])) {
+    digits = `55${digits.slice(0, 2)}9${digits.slice(2)}`;
+  } else if (digits.length === 11 && digits[2] === '9') {
+    digits = `55${digits}`;
+  }
   if (digits.startsWith('55') && digits.length === 13) {
     return `+55 ${digits.slice(2, 4)} ${digits.slice(4, 9)}-${digits.slice(9)}`;
   }
@@ -189,7 +202,14 @@ function loadPersistedContacts(): void {
     if (Array.isArray(parsed.contacts)) {
       for (const ct of parsed.contacts) {
         if (ct && typeof ct.id === 'string' && typeof ct.jid === 'string') {
-          contactsStore.set(ct.id, ct);
+          const normalizedPhone = ct.phone ? formatBrPhone(ct.phone) : ct.phone;
+          const normalizedName =
+            ct.name && ct.name === ct.phone ? normalizedPhone : ct.name;
+          contactsStore.set(ct.id, {
+            ...ct,
+            phone: normalizedPhone,
+            name: normalizedName,
+          });
         }
       }
     }

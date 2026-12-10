@@ -117,6 +117,34 @@ export const ConfiguracoesScreen: React.FC = () => {
   const [newReasonLabel, setNewReasonLabel] = useState('');
   const [newReasonColor, setNewReasonColor] = useState('#16A34A');
 
+  // Local drafts to prevent per-keystroke Firestore writes
+  const [menuLabelsDraft, setMenuLabelsDraft] = useState<
+    Partial<Record<SectionId, string>>
+  >(activeCompany.customMenuLabels || {});
+  const [templatesDraft, setTemplatesDraft] = useState(activeCompany.templates);
+  const [followupStaleDaysDraft, setFollowupStaleDaysDraft] = useState(
+    activeCompany.settings.followupStaleDays
+  );
+  const [followupAutoHoursDraft, setFollowupAutoHoursDraft] = useState(
+    activeCompany.settings.followupAutoHours
+  );
+
+  useEffect(() => {
+    setMenuLabelsDraft(activeCompany.customMenuLabels || {});
+  }, [activeCompany.customMenuLabels]);
+
+  useEffect(() => {
+    setTemplatesDraft(activeCompany.templates);
+  }, [activeCompany.templates]);
+
+  useEffect(() => {
+    setFollowupStaleDaysDraft(activeCompany.settings.followupStaleDays);
+    setFollowupAutoHoursDraft(activeCompany.settings.followupAutoHours);
+  }, [
+    activeCompany.settings.followupStaleDays,
+    activeCompany.settings.followupAutoHours,
+  ]);
+
   // Quick reply form
   const [qrShortcut, setQrShortcut] = useState('/');
   const [qrTitle, setQrTitle] = useState('');
@@ -172,16 +200,29 @@ export const ConfiguracoesScreen: React.FC = () => {
   };
 
   const handleChangeMenuLabel = (sectionId: SectionId, value: string) => {
-    updateActiveCompany((comp) => ({
-      ...comp,
-      customMenuLabels: {
-        ...(comp.customMenuLabels || {}),
-        [sectionId]: value,
-      },
+    setMenuLabelsDraft((prev) => ({
+      ...prev,
+      [sectionId]: value,
     }));
   };
 
+  const handleSaveMenuLabels = () => {
+    updateActiveCompany((comp) => ({
+      ...comp,
+      customMenuLabels: { ...menuLabelsDraft },
+    }));
+    showToast(
+      'Personalização do menu salva e sincronizada com todos os computadores!',
+      'success'
+    );
+  };
+
   const handleResetMenuLabel = (sectionId: SectionId) => {
+    setMenuLabelsDraft((prev) => {
+      const next = { ...prev };
+      delete next[sectionId];
+      return next;
+    });
     updateActiveCompany((comp) => {
       const next = { ...(comp.customMenuLabels || {}) };
       delete next[sectionId];
@@ -1191,15 +1232,9 @@ export const ConfiguracoesScreen: React.FC = () => {
                   type="number"
                   min={1}
                   max={30}
-                  value={activeCompany.settings.followupStaleDays}
+                  value={followupStaleDaysDraft}
                   onChange={(e) =>
-                    updateActiveCompany((comp) => ({
-                      ...comp,
-                      settings: {
-                        ...comp.settings,
-                        followupStaleDays: Number(e.target.value) || 3,
-                      },
-                    }))
+                    setFollowupStaleDaysDraft(Number(e.target.value) || 3)
                   }
                   className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 />
@@ -1210,22 +1245,24 @@ export const ConfiguracoesScreen: React.FC = () => {
                 </label>
                 <input
                   type="text"
-                  value={activeCompany.settings.followupAutoHours}
-                  onChange={(e) =>
-                    updateActiveCompany((comp) => ({
-                      ...comp,
-                      settings: {
-                        ...comp.settings,
-                        followupAutoHours: e.target.value,
-                      },
-                    }))
-                  }
+                  value={followupAutoHoursDraft}
+                  onChange={(e) => setFollowupAutoHoursDraft(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
               <button
                 type="button"
-                onClick={() => showToast('Regras de follow-up salvas!', 'success')}
+                onClick={() => {
+                  updateActiveCompany((comp) => ({
+                    ...comp,
+                    settings: {
+                      ...comp.settings,
+                      followupStaleDays: followupStaleDaysDraft,
+                      followupAutoHours: followupAutoHoursDraft,
+                    },
+                  }));
+                  showToast('Regras de follow-up salvas!', 'success');
+                }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] text-white text-sm font-medium"
               >
                 <Save className="w-4 h-4" />
@@ -1540,7 +1577,7 @@ export const ConfiguracoesScreen: React.FC = () => {
                 Modelos de mensagens prontos
               </h3>
               <div className="space-y-4">
-                {activeCompany.templates.map((tpl) => (
+                {templatesDraft.map((tpl) => (
                   <div
                     key={tpl.id}
                     className="p-4 rounded-[10px] bg-[#F4F6F8] border border-slate-200/80 space-y-2"
@@ -1550,12 +1587,11 @@ export const ConfiguracoesScreen: React.FC = () => {
                       rows={2}
                       value={tpl.content}
                       onChange={(e) =>
-                        updateActiveCompany((comp) => ({
-                          ...comp,
-                          templates: comp.templates.map((t) =>
+                        setTemplatesDraft((prev) =>
+                          prev.map((t) =>
                             t.id === tpl.id ? { ...t, content: e.target.value } : t
-                          ),
-                        }))
+                          )
+                        )
                       }
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                     />
@@ -1564,7 +1600,13 @@ export const ConfiguracoesScreen: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => showToast('Modelos de mensagens salvos!', 'success')}
+                onClick={() => {
+                  updateActiveCompany((comp) => ({
+                    ...comp,
+                    templates: templatesDraft,
+                  }));
+                  showToast('Modelos de mensagens salvos na nuvem!', 'success');
+                }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] text-white text-sm font-medium"
               >
                 <Save className="w-4 h-4" />
@@ -1588,7 +1630,7 @@ export const ConfiguracoesScreen: React.FC = () => {
                 {ALL_MENU_SECTIONS.map((sec) => {
                   const isProtected = PROTECTED_MENU_SECTIONS.includes(sec.id);
                   const isEnabled = isSectionEnabledForCompany(activeCompany, sec.id);
-                  const customVal = activeCompany.customMenuLabels?.[sec.id] ?? '';
+                  const customVal = menuLabelsDraft[sec.id] ?? '';
                   const hasCustomName =
                     customVal.trim().length > 0 && customVal.trim() !== sec.label;
 
@@ -1676,12 +1718,7 @@ export const ConfiguracoesScreen: React.FC = () => {
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() =>
-                    showToast(
-                      'Personalização do menu salva e sincronizada com todos os computadores!',
-                      'success'
-                    )
-                  }
+                  onClick={handleSaveMenuLabels}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-sm font-medium"
                 >
                   <Save className="w-4 h-4" />

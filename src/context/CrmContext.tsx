@@ -127,16 +127,26 @@ function mergeWhatsAppContactsIntoList(
       const curDigits = cur.phone.replace(/\D/g, '');
       const needsPhoneRepair =
         (waLidDigits && curDigits === waLidDigits) ||
-        (!curDigits.startsWith('55') && curDigits.length >= 14);
+        (!curDigits.startsWith('55') && curDigits.length >= 14) ||
+        (curDigits.startsWith('55') &&
+          curDigits.length === 12 &&
+          /^[6-9]$/.test(curDigits[4]));
       const needsNameUpgrade =
         isLikelyRawPhoneOrLid(cur.name) && !isLikelyRawPhoneOrLid(wa.name);
       const needsJid = cur.whatsappJid !== wa.jid;
 
       if (needsPhoneRepair || needsNameUpgrade || needsJid) {
+        const repairedPhone = needsPhoneRepair
+          ? formatPhoneFromContactId(wa.phone)
+          : cur.phone;
         next[idx] = {
           ...cur,
-          phone: needsPhoneRepair ? wa.phone : cur.phone,
-          name: needsNameUpgrade ? wa.name : cur.name,
+          phone: repairedPhone,
+          name: needsNameUpgrade
+            ? wa.name
+            : cur.name === cur.phone
+            ? repairedPhone
+            : cur.name,
           whatsappJid: wa.jid,
           source: cur.source || 'whatsapp',
         };
@@ -254,7 +264,18 @@ const OLD_USER_ID_TO_CANONICAL: Record<string, string> = {
 };
 
 function formatPhoneFromContactId(contactId: string): string {
-  const digits = contactId.replace(/\D/g, '');
+  let digits = contactId.replace(/\D/g, '');
+  if (
+    digits.startsWith('55') &&
+    digits.length === 12 &&
+    /^[6-9]$/.test(digits[4])
+  ) {
+    digits = `${digits.slice(0, 4)}9${digits.slice(4)}`;
+  } else if (digits.length === 10 && /^[6-9]$/.test(digits[2])) {
+    digits = `55${digits.slice(0, 2)}9${digits.slice(2)}`;
+  } else if (digits.length === 11 && digits[2] === '9') {
+    digits = `55${digits}`;
+  }
   if (digits.startsWith('55') && digits.length === 13) {
     return `+55 ${digits.slice(2, 4)} ${digits.slice(4, 9)}-${digits.slice(9)}`;
   }
@@ -393,9 +414,28 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
   const needsConversationRepair =
     !rawComp.contactsResetEpoch || rawComp.contactsResetEpoch < 3;
 
-  const baseContacts: Contact[] = needsContactZeroing
-    ? []
-    : (Array.isArray(rawComp.contacts) ? [...rawComp.contacts] : []);
+  const baseContacts: Contact[] = (
+    needsContactZeroing
+      ? []
+      : Array.isArray(rawComp.contacts)
+      ? [...rawComp.contacts]
+      : []
+  ).map((ct) => {
+    const rawDigits = (ct.phone || '').replace(/\D/g, '');
+    if (
+      rawDigits.startsWith('55') &&
+      rawDigits.length === 12 &&
+      /^[6-9]$/.test(rawDigits[4])
+    ) {
+      const fixedPhone = formatPhoneFromContactId(rawDigits);
+      return {
+        ...ct,
+        phone: fixedPhone,
+        name: ct.name === ct.phone ? fixedPhone : ct.name,
+      };
+    }
+    return ct;
+  });
 
   const mergeMessages = (
     msgsA: Conversation['messages'] = [],
@@ -637,6 +677,19 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lastAppliedFirestoreTsRef = useRef<number>(0);
   const lastAppliedConfigTsRef = useRef<number>(0);
   const lastSavedConfigJsonRef = useRef<string>('');
+  const lastSavedOperationalJsonRef = useRef<string>('');
+  const firestoreQuotaExceededRef = useRef<boolean>(false);
+
+  const isFirestoreQuotaError = (err: unknown): boolean => {
+    const code = (err as { code?: string })?.code || '';
+    const msg = String((err as { message?: string })?.message || err || '');
+    return (
+      code === 'resource-exhausted' ||
+      msg.includes('resource-exhausted') ||
+      msg.includes('Quota exceeded') ||
+      msg.includes('Quota limit exceeded')
+    );
+  };
 
   // Lightweight durable company configuration (saved to companies/dedetimax_config so it NEVER hits 1MB limit or resets on deploy)
   type CompanyConfigPayload = Pick<
@@ -691,19 +744,15 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // Strip large base64 data URLs before writing to Firestore (1MB document limit)
+  // Strip large base64 data URLs and logoUrl (already stored in companies/dedetimax_config) to minimize Firestore write units
   const sanitizeWorkspaceForCloud = (comp: CompanyWorkspace): CompanyWorkspace => {
-    const safeLogo =
-      comp.logoUrl && comp.logoUrl.startsWith('data:') && comp.logoUrl.length > 260000
-        ? undefined
-        : comp.logoUrl;
     return {
       ...comp,
-      logoUrl: safeLogo,
-      auditLogs: (comp.auditLogs || []).slice(0, 100),
+      logoUrl: undefined,
+      auditLogs: (comp.auditLogs || []).slice(0, 40),
       conversations: (comp.conversations || []).map((conv) => ({
         ...conv,
-        messages: (conv.messages || []).slice(-120).map((m) => {
+        messages: (conv.messages || []).slice(-80).map((m) => {
           if (m.mediaUrl && m.mediaUrl.startsWith('data:') && m.mediaUrl.length > 40000) {
             return { ...m, mediaUrl: undefined };
           }
@@ -712,6 +761,20 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })),
     };
   };
+
+  // Compact operational fingerprint so config-only edits NEVER rewrite the large operational workspace doc
+  const extractOperationalFingerprint = (comp: CompanyWorkspace): string =>
+    JSON.stringify({
+      contacts: comp.contacts,
+      conversations: comp.conversations,
+      deals: comp.deals,
+      followups: comp.followups,
+      invoices: comp.invoices,
+      auditLogs: (comp.auditLogs || []).slice(0, 40),
+      dailyAttendances: comp.dailyAttendances,
+      pendingTransferAlert: comp.pendingTransferAlert,
+      contactsResetEpoch: comp.contactsResetEpoch,
+    });
 
   // Guarantee operational workspace JSON stays safely under Firestore's 1MB document limit (850KB budget)
   const buildSafeCloudWorkspaceJson = (comp: CompanyWorkspace): {
@@ -980,6 +1043,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!preserveAuthoritativeConfig) {
         lastSavedConfigJsonRef.current = JSON.stringify(extractCompanyConfig(nextWorkspace));
       }
+      lastSavedOperationalJsonRef.current = extractOperationalFingerprint(nextWorkspace);
       isApplyingRemoteRef.current = true;
       return nextWorkspace;
     });
@@ -1050,30 +1114,6 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   ? data.clientUpdatedAt
                   : Date.now();
               applyRemoteWorkspace(remoteCompany, remoteTs, 'firestore', !wasLoaded);
-
-              // Auto-migrate existing production config from companies/dedetimax -> companies/dedetimax_config once
-              if (
-                hasLoadedFirestoreConfigRef.current &&
-                !hasRemoteConfigDocRef.current
-              ) {
-                const migratedConfig = extractCompanyConfig(
-                  upgradeToLSGuaratoWorkspace(remoteCompany)
-                );
-                const migratedJson = JSON.stringify(migratedConfig);
-                lastSavedConfigJsonRef.current = migratedJson;
-                hasRemoteConfigDocRef.current = true;
-                setDoc(
-                  configRef,
-                  {
-                    companyConfig: migratedJson,
-                    clientUpdatedAt: remoteTs || Date.now(),
-                    updatedAt: serverTimestamp(),
-                  },
-                  { merge: true }
-                ).catch((migErr) => {
-                  console.warn('[Laema Cloud Sync] Config migration warning:', migErr);
-                });
-              }
             } catch (parseErr) {
               console.warn('[Laema Cloud Sync] Invalid workspace JSON:', parseErr);
             }
@@ -1116,7 +1156,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .catch(() => {});
     };
 
-    const pollTimer = window.setInterval(fetchOperationalCacheFromServer, 4000);
+    const pollTimer = window.setInterval(fetchOperationalCacheFromServer, 5000);
 
     return () => {
       window.clearInterval(pollTimer);
@@ -1125,7 +1165,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Push local state changes to Firestore ONLY after Firestore initial load AND ONLY for genuine local mutations
+  // Push local state changes to Firestore ONLY after initial load, debounced >= 1.5s, skipping no-ops & respecting quota
   useEffect(() => {
     if (
       !hasLoadedFirestoreConfigRef.current ||
@@ -1145,71 +1185,98 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const shouldPushConfig = hasPendingLocalConfigEditRef.current;
-    const shouldPushWorkspace =
-      hasPendingLocalWorkspaceEditRef.current || shouldPushConfig;
+    const shouldPushWorkspace = hasPendingLocalWorkspaceEditRef.current;
 
     const timer = setTimeout(() => {
       const nowTs = Date.now();
-      lastRemoteUpdatedAtRef.current = nowTs;
-      lastAppliedServerTsRef.current = nowTs;
-      lastAppliedFirestoreTsRef.current = nowTs;
+      const nextConfigJson = JSON.stringify(extractCompanyConfig(activeCompany));
+      const nextOperationalJson = extractOperationalFingerprint(activeCompany);
 
-      // 1. Save lightweight durable settings/messages/CNPJ/logo to companies/dedetimax_config
-      if (shouldPushConfig) {
-        hasPendingLocalConfigEditRef.current = false;
-        const nextConfigJson = JSON.stringify(extractCompanyConfig(activeCompany));
-        if (nextConfigJson !== lastSavedConfigJsonRef.current) {
-          lastSavedConfigJsonRef.current = nextConfigJson;
-          lastAppliedConfigTsRef.current = nowTs;
-          hasRemoteConfigDocRef.current = true;
-          const configRef = doc(db, 'companies', 'dedetimax_config');
-          setDoc(
-            configRef,
-            {
-              companyConfig: nextConfigJson,
-              clientUpdatedAt: nowTs,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          )
-            .then(() => setCloudSyncStatus('synced'))
-            .catch((err) => {
-              console.error('[Laema Cloud Sync] Failed to write config to Firestore:', err);
-              showToast(
-                'Atenção: falha ao gravar configurações na nuvem. Clique em Sincronizar.',
-                'warning'
-              );
-            });
-        }
+      const configChanged =
+        shouldPushConfig && nextConfigJson !== lastSavedConfigJsonRef.current;
+      const operationalChanged =
+        shouldPushWorkspace &&
+        nextOperationalJson !== lastSavedOperationalJsonRef.current;
+
+      hasPendingLocalConfigEditRef.current = false;
+      hasPendingLocalWorkspaceEditRef.current = false;
+
+      if (!configChanged && !operationalChanged) {
+        return;
       }
 
-      // 2. Save operational workspace (strictly capped under 850KB) to companies/dedetimax
-      if (shouldPushWorkspace) {
-        hasPendingLocalWorkspaceEditRef.current = false;
-        const { sanitized, json } = buildSafeCloudWorkspaceJson(activeCompany);
-        const compRef = doc(db, 'companies', 'dedetimax');
+      lastRemoteUpdatedAtRef.current = nowTs;
+      lastAppliedServerTsRef.current = nowTs;
+
+      // Always keep local Express server cache fresh (zero Firestore quota cost)
+      const { sanitized, json: workspaceJson } = buildSafeCloudWorkspaceJson(activeCompany);
+      fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace: { ...sanitized, logoUrl: activeCompany.logoUrl },
+          updatedAt: nowTs,
+        }),
+      }).catch(() => {});
+
+      // Circuit breaker: if Firestore daily free write quota was already reached, do not flood SDK retry queue
+      if (firestoreQuotaExceededRef.current) {
+        setCloudSyncStatus('local');
+        return;
+      }
+
+      const handleQuotaOrWriteError = (err: unknown, label: string) => {
+        if (isFirestoreQuotaError(err)) {
+          if (!firestoreQuotaExceededRef.current) {
+            firestoreQuotaExceededRef.current = true;
+            setCloudSyncStatus('local');
+            showToast(
+              'Limite diário gratuito do banco na nuvem atingido hoje. Seus dados continuam salvos localmente até a cota reiniciar amanhã.',
+              'warning'
+            );
+          }
+          return;
+        }
+        console.warn(`[Laema Cloud Sync] Failed to write ${label} to Firestore:`, err);
+      };
+
+      // 1. Save ONLY compact durable config to companies/dedetimax_config when config actually changed
+      if (configChanged) {
+        lastSavedConfigJsonRef.current = nextConfigJson;
+        lastAppliedConfigTsRef.current = nowTs;
+        hasRemoteConfigDocRef.current = true;
+        const configRef = doc(db, 'companies', 'dedetimax_config');
         setDoc(
-          compRef,
+          configRef,
           {
-            companyWorkspace: json,
+            companyConfig: nextConfigJson,
             clientUpdatedAt: nowTs,
             updatedAt: serverTimestamp(),
           },
           { merge: true }
         )
           .then(() => setCloudSyncStatus('synced'))
-          .catch((err) => {
-            console.warn('[Laema Cloud Sync] Failed to write workspace to Firestore:', err);
-          });
-
-        // Also update local container cache
-        fetch('/api/workspace', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspace: sanitized, updatedAt: nowTs }),
-        }).catch(() => {});
+          .catch((err) => handleQuotaOrWriteError(err, 'config'));
       }
-    }, 250);
+
+      // 2. Save operational workspace to companies/dedetimax ONLY when operational data actually changed
+      if (operationalChanged) {
+        lastSavedOperationalJsonRef.current = nextOperationalJson;
+        lastAppliedFirestoreTsRef.current = nowTs;
+        const compRef = doc(db, 'companies', 'dedetimax');
+        setDoc(
+          compRef,
+          {
+            companyWorkspace: workspaceJson,
+            clientUpdatedAt: nowTs,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        )
+          .then(() => setCloudSyncStatus('synced'))
+          .catch((err) => handleQuotaOrWriteError(err, 'workspace'));
+      }
+    }, 1500);
 
     return () => clearTimeout(timer);
   }, [activeCompany]);
@@ -2095,7 +2162,12 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           setCloudSyncStatus('synced');
         } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+          if (isFirestoreQuotaError(error)) {
+            firestoreQuotaExceededRef.current = true;
+            setCloudSyncStatus('local');
+          } else {
+            handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+          }
         }
       } else {
         setCloudSyncStatus('local');
@@ -2255,13 +2327,26 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const nowTs = Date.now();
       const nextConfigJson = JSON.stringify(extractCompanyConfig(activeCompany));
+      const nextOperationalJson = extractOperationalFingerprint(activeCompany);
       const { sanitized, json: workspaceJson } = buildSafeCloudWorkspaceJson(activeCompany);
 
+      // Always save to server-side disk cache first
+      await fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace: { ...sanitized, logoUrl: activeCompany.logoUrl },
+          updatedAt: nowTs,
+        }),
+      }).catch(() => {});
+
+      firestoreQuotaExceededRef.current = false;
       lastRemoteUpdatedAtRef.current = nowTs;
       lastAppliedConfigTsRef.current = nowTs;
       lastAppliedFirestoreTsRef.current = nowTs;
       lastAppliedServerTsRef.current = nowTs;
       lastSavedConfigJsonRef.current = nextConfigJson;
+      lastSavedOperationalJsonRef.current = nextOperationalJson;
       hasRemoteConfigDocRef.current = true;
       hasPendingLocalConfigEditRef.current = false;
       hasPendingLocalWorkspaceEditRef.current = false;
@@ -2290,13 +2375,6 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         { merge: true }
       );
 
-      // 3. Also save to server-side disk API
-      await fetch('/api/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspace: sanitized, updatedAt: nowTs }),
-      }).catch(() => {});
-
       setCloudSyncStatus('synced');
       showToast(
         'Configurações, mensagens automáticas e dados salvos na nuvem com sucesso!',
@@ -2304,8 +2382,16 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     } catch (error) {
       setCloudSyncStatus('local');
-      console.error('Erro ao sincronizar na nuvem:', error);
-      showToast('Erro ao sincronizar dados na nuvem.', 'warning');
+      if (isFirestoreQuotaError(error)) {
+        firestoreQuotaExceededRef.current = true;
+        showToast(
+          'Limite diário gratuito de gravações no Firestore foi atingido hoje. A cota reinicia automaticamente amanhã (ou ao fazer upgrade do banco).',
+          'warning'
+        );
+      } else {
+        console.error('Erro ao sincronizar na nuvem:', error);
+        showToast('Erro ao sincronizar dados na nuvem.', 'warning');
+      }
     }
   };
 

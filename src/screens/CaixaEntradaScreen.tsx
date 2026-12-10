@@ -259,6 +259,82 @@ export const CaixaEntradaScreen: React.FC = () => {
   // Active Call Modal State
   const [activeCallModalOpen, setActiveCallModalOpen] = useState(false);
   const [callTimerSeconds, setCallTimerSeconds] = useState(0);
+  const [dialFormat, setDialFormat] = useState<'ddd' | 'zero_ddd' | 'local' | 'e164'>(() => {
+    try {
+      const saved = localStorage.getItem('laema_dial_format');
+      if (saved === 'ddd' || saved === 'zero_ddd' || saved === 'local' || saved === 'e164') {
+        return saved;
+      }
+    } catch {}
+    return 'ddd';
+  });
+  const [customDialNumber, setCustomDialNumber] = useState('');
+
+  // Restore mandatory 9th digit on 12-digit Brazilian mobile numbers from WhatsApp JIDs and produce clean dialer strings
+  const buildDialFormats = (rawPhone: string) => {
+    let digits = (rawPhone || '').replace(/\D/g, '');
+    if (
+      digits.startsWith('55') &&
+      digits.length === 12 &&
+      /^[6-9]$/.test(digits[4])
+    ) {
+      digits = `${digits.slice(0, 4)}9${digits.slice(4)}`;
+    } else if (digits.length === 10 && /^[6-9]$/.test(digits[2])) {
+      digits = `55${digits.slice(0, 2)}9${digits.slice(2)}`;
+    } else if (digits.length === 11 && digits[2] === '9') {
+      digits = `55${digits}`;
+    } else if (digits.length === 10) {
+      digits = `55${digits}`;
+    }
+
+    const national = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+    const localNum = national.length >= 10 ? national.slice(2) : national;
+    const e164 = digits.startsWith('55') ? `+${digits}` : `+55${digits}`;
+
+    return {
+      ddd: national,
+      zero_ddd: national ? `0${national}` : '',
+      local: localNum,
+      e164,
+      whatsappDigits: digits.startsWith('55') ? digits : `55${national}`,
+    };
+  };
+
+  const triggerSystemTelDial = (dialStr: string) => {
+    const clean = dialStr.replace(/[^\d+*#]/g, '');
+    if (!clean) return;
+    try {
+      const link = document.createElement('a');
+      link.href = `tel:${clean}`;
+      link.target = '_top';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      // Fallback handled by visible anchor button in modal
+    }
+  };
+
+  const handleOpenCallModal = () => {
+    if (!activeContact) return;
+    const formats = buildDialFormats(activeContact.phone);
+    const chosenNumber = formats[dialFormat] || formats.ddd;
+    setCustomDialNumber(chosenNumber);
+    setActiveCallModalOpen(true);
+    triggerSystemTelDial(chosenNumber);
+  };
+
+  const handleSelectDialFormat = (nextFmt: 'ddd' | 'zero_ddd' | 'local' | 'e164') => {
+    setDialFormat(nextFmt);
+    try {
+      localStorage.setItem('laema_dial_format', nextFmt);
+    } catch {}
+    if (activeContact) {
+      const formats = buildDialFormats(activeContact.phone);
+      setCustomDialNumber(formats[nextFmt] || formats.ddd);
+    }
+  };
 
   useEffect(() => {
     let interval: any;
@@ -278,11 +354,12 @@ export const CaixaEntradaScreen: React.FC = () => {
       const mins = Math.floor(callTimerSeconds / 60);
       const secs = callTimerSeconds % 60;
       const durationStr = `${mins}m ${secs}s`;
+      const dialedDisplay = customDialNumber.trim() || activeContact.phone;
       const sysMsg: ChatMessage = {
         id: `sys-call-${Date.now()}`,
         sender: 'system',
         type: 'system',
-        text: `Ligação telefônica para ${activeContact.name} (${activeContact.phone}) · Duração: ${durationStr}`,
+        text: `Ligação telefônica para ${activeContact.name} (${dialedDisplay}) · Duração: ${durationStr}`,
         timestamp: formatCurrentTime(),
       };
       appendMessage(sysMsg, false);
@@ -298,13 +375,20 @@ export const CaixaEntradaScreen: React.FC = () => {
   const resolveContact = (contactId: string) => {
     const existing = activeCompany.contacts.find((c) => c.id === contactId);
     if (existing) return existing;
-    const digits = (contactId || '').replace(/\D/g, '');
+    let digits = (contactId || '').replace(/\D/g, '');
     if (digits.length >= 8) {
       const tail = digits.slice(-8);
       const byPhone = activeCompany.contacts.find(
         (c) => c.phone.replace(/\D/g, '').slice(-8) === tail
       );
       if (byPhone) return byPhone;
+    }
+    if (
+      digits.startsWith('55') &&
+      digits.length === 12 &&
+      /^[6-9]$/.test(digits[4])
+    ) {
+      digits = `${digits.slice(0, 4)}9${digits.slice(4)}`;
     }
     const formattedPhone =
       digits.startsWith('55') && digits.length === 13
@@ -1274,12 +1358,7 @@ export const CaixaEntradaScreen: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveCallModalOpen(true);
-                        if (activeContact?.phone) {
-                          window.open(`tel:${activeContact.phone}`, '_self');
-                        }
-                      }}
+                      onClick={handleOpenCallModal}
                       className="border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900 px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1.5"
                       title="Fazer ligação telefônica para o contato"
                     >
@@ -2279,36 +2358,139 @@ export const CaixaEntradaScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Chamada Ativa / Softphone */}
-      {activeCallModalOpen && activeContact && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 text-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center space-y-5 border border-slate-800 animate-in fade-in zoom-in-95 duration-150">
-            <div className="w-20 h-20 rounded-full bg-sky-600/30 border border-sky-400/50 flex items-center justify-center mx-auto text-sky-400 animate-pulse shadow-lg">
-              <Phone className="w-8 h-8" />
-            </div>
-            <div>
-              <h3 className="text-lg font-bold text-white">{activeContact.name}</h3>
-              <p className="text-sm text-slate-400 tabular-nums mt-0.5">{activeContact.phone}</p>
-              <div className="inline-block px-3 py-1 rounded-full bg-sky-950 border border-sky-800 text-sky-300 text-xs font-mono font-bold mt-3 tabular-nums">
-                Em chamada · {String(Math.floor(callTimerSeconds / 60)).padStart(2, '0')}:{String(callTimerSeconds % 60).padStart(2, '0')}
+      {/* Modal: Chamada Ativa / Softphone com Nono Dígito Automático */}
+      {activeCallModalOpen && activeContact && (() => {
+        const dialFormats = buildDialFormats(activeContact.phone);
+        const cleanHrefDigits = (customDialNumber || dialFormats.ddd).replace(/[^\d+*#]/g, '');
+        return (
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+            <div className="bg-slate-900 text-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4 border border-slate-800 animate-in fade-in zoom-in-95 duration-150">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-950 border border-sky-800 text-sky-300 text-xs font-mono font-bold tabular-nums">
+                  <span className="w-2 h-2 rounded-full bg-sky-400 animate-ping" />
+                  Em chamada · {String(Math.floor(callTimerSeconds / 60)).padStart(2, '0')}:{String(callTimerSeconds % 60).padStart(2, '0')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveCallModalOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                  title="Fechar sem registrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="text-center space-y-1">
+                <div className="w-14 h-14 rounded-full bg-sky-600/25 border border-sky-400/40 flex items-center justify-center mx-auto text-sky-400 mb-2">
+                  <Phone className="w-6 h-6" />
+                </div>
+                <h3 className="text-base font-bold text-white">{activeContact.name}</h3>
+                <p className="text-xs text-slate-400 tabular-nums">
+                  9º dígito corrigido automaticamente para operadoras do Brasil
+                </p>
+              </div>
+
+              {/* Format Switcher for Brazilian Carriers / PABX / Softphones */}
+              <div className="space-y-1.5 text-left">
+                <label className="block text-[11px] font-semibold text-slate-300">
+                  Formato de discagem (escolha o padrão da sua linha / PABX):
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'ddd', label: 'DDD + Número', sample: dialFormats.ddd },
+                      { id: 'zero_ddd', label: '0 + DDD + Número', sample: dialFormats.zero_ddd },
+                      { id: 'local', label: 'Local (sem DDD)', sample: dialFormats.local },
+                      { id: 'e164', label: 'Internacional (+55)', sample: dialFormats.e164 },
+                    ] as const
+                  ).map((fmt) => (
+                    <button
+                      key={fmt.id}
+                      type="button"
+                      onClick={() => handleSelectDialFormat(fmt.id)}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                        dialFormat === fmt.id
+                          ? 'border-sky-400 bg-sky-950/90 text-white'
+                          : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold">{fmt.label}</div>
+                      <div className="text-[11px] text-sky-300 font-mono tabular-nums truncate">
+                        {fmt.sample}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Editable number to dial (allows adding PABX prefix or operator code like 015/021) */}
+              <div className="space-y-1.5 text-left">
+                <label className="block text-[11px] font-semibold text-slate-300">
+                  Número para discar (adicione prefixo do ramal se necessário):
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={customDialNumber}
+                    onChange={(e) => setCustomDialNumber(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-white tabular-nums focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(cleanHrefDigits);
+                      showToast(`Número ${cleanHrefDigits} copiado!`, 'info');
+                    }}
+                    className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 shrink-0"
+                  >
+                    Copiar
+                  </button>
+                </div>
+              </div>
+
+              {/* Direct Action Buttons */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <a
+                  href={`tel:${cleanHrefDigits}`}
+                  target="_top"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  <Phone className="w-4 h-4" />
+                  Discar no Telefone / Ramal
+                </a>
+                <a
+                  href={`whatsapp://send?phone=${dialFormats.whatsappDigits}`}
+                  target="_top"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  <Phone className="w-4 h-4" />
+                  Chamar no WhatsApp App
+                </a>
+              </div>
+
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveCallModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEndCall}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-md transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                  Encerrar e registrar no histórico
+                </button>
               </div>
             </div>
-            <div className="pt-2 flex items-center justify-center gap-4">
-              <button
-                type="button"
-                onClick={handleEndCall}
-                className="w-14 h-14 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-lg transition-transform active:scale-95"
-                title="Encerrar chamada"
-              >
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-500">
-              A duração da chamada será registrada automaticamente no histórico do chat ao encerrar.
-            </p>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal: Motivo de Fechamento do Atendimento */}
       {closeModalOpen && activeConversation && activeContact && (
