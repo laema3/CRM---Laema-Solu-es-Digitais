@@ -841,6 +841,63 @@ function closeActiveSocket(): void {
   }
 }
 
+async function processAndQueueMessage(msg: any, socket: WASocket): Promise<void> {
+  const rawRemoteJid = msg.key?.remoteJid || '';
+  if (!isIndividualJid(rawRemoteJid)) return;
+
+  const resolved = await resolvePhoneFromJid(
+    rawRemoteJid,
+    msg.key?.remoteJidAlt,
+    socket
+  );
+
+  const syncedContact = await upsertContactRecord({
+    id: resolved.pnJid || rawRemoteJid,
+    lid: resolved.lidJid,
+    phoneNumber: resolved.pnDigits || undefined,
+    notify: !msg.key?.fromMe ? msg.pushName || undefined : undefined,
+    source: 'mensagem',
+  });
+
+  if (!msg.message || msg.key?.fromMe) return;
+
+  const details = await extractMessageDetails(msg, socket);
+  if (!details.text) return;
+
+  const displayName =
+    syncedContact?.name && !isPlaceholderName(syncedContact.name, resolved.phone)
+      ? syncedContact.name
+      : msg.pushName || resolved.phone;
+
+  const msgTimestamp = typeof msg.messageTimestamp === 'number'
+    ? msg.messageTimestamp * 1000
+    : Date.now();
+
+  const item: IncomingWaMessage = {
+    id: msg.key?.id || `wa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    remoteJid: resolved.pnJid || rawRemoteJid,
+    replyJid: resolved.replyJid,
+    lidJid: resolved.lidJid,
+    phone: resolved.phone,
+    pushName: displayName,
+    text: details.text,
+    type: details.type,
+    mediaUrl: details.mediaUrl,
+    duration: details.duration,
+    fileName: details.fileName,
+    timestamp: msgTimestamp,
+  };
+
+  if (!incomingQueue.some((i) => i.id === item.id)) {
+    incomingQueue.push(item);
+    if (incomingQueue.length > 500) {
+      incomingQueue.shift();
+    }
+  }
+  state.messagesToday += 1;
+  state.lastSync = formatNowBr();
+}
+
 async function extractMessageDetails(
   msg: any,
   sockInstance: WASocket
@@ -1078,16 +1135,7 @@ async function startBaileysSession(forceFresh = false): Promise<void> {
       }
       if (Array.isArray(messages) && messages.length > 0) {
         for (const m of messages) {
-          const jid = m?.key?.remoteJid;
-          if (!jid || !isIndividualJid(jid)) continue;
-          await upsertContactRecord({
-            id: jid,
-            phoneNumber: m.key.remoteJidAlt?.endsWith('@s.whatsapp.net')
-              ? m.key.remoteJidAlt
-              : undefined,
-            notify: !m.key.fromMe ? m.pushName || undefined : undefined,
-            source: 'mensagem',
-          });
+          await processAndQueueMessage(m, socket);
         }
       }
       state.lastSync = formatNowBr();
@@ -1255,55 +1303,7 @@ async function startBaileysSession(forceFresh = false): Promise<void> {
 
     socket.ev.on('messages.upsert', async ({ messages, type }) => {
       for (const msg of messages) {
-        const rawRemoteJid = msg.key.remoteJid || '';
-        if (!isIndividualJid(rawRemoteJid)) continue;
-
-        const resolved = await resolvePhoneFromJid(
-          rawRemoteJid,
-          msg.key.remoteJidAlt,
-          socket
-        );
-
-        // Learn contact from every individual message (both incoming and history append)
-        const syncedContact = await upsertContactRecord({
-          id: resolved.pnJid || rawRemoteJid,
-          lid: resolved.lidJid,
-          phoneNumber: resolved.pnDigits || undefined,
-          notify: !msg.key.fromMe ? msg.pushName || undefined : undefined,
-          source: 'mensagem',
-        });
-
-        if (!msg.message || msg.key.fromMe) continue;
-
-        const details = await extractMessageDetails(msg, socket);
-        if (!details.text) continue;
-
-        const displayName =
-          syncedContact?.name && !isPlaceholderName(syncedContact.name, resolved.phone)
-            ? syncedContact.name
-            : msg.pushName || resolved.phone;
-
-        const item: IncomingWaMessage = {
-          id: msg.key.id || `wa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          remoteJid: resolved.pnJid || rawRemoteJid,
-          replyJid: resolved.replyJid,
-          lidJid: resolved.lidJid,
-          phone: resolved.phone,
-          pushName: displayName,
-          text: details.text,
-          type: details.type,
-          mediaUrl: details.mediaUrl,
-          duration: details.duration,
-          fileName: details.fileName,
-          timestamp: Date.now(),
-        };
-
-        incomingQueue.push(item);
-        if (incomingQueue.length > MAX_INCOMING_QUEUE) {
-          incomingQueue.shift();
-        }
-        state.messagesToday += 1;
-        state.lastSync = formatNowBr();
+        await processAndQueueMessage(msg, socket);
       }
     });
   } catch (err) {
