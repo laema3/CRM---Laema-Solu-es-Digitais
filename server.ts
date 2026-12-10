@@ -1273,7 +1273,7 @@ async function startBaileysSession(forceFresh = false): Promise<void> {
           source: 'mensagem',
         });
 
-        if (type !== 'notify' || !msg.message || msg.key.fromMe) continue;
+        if (!msg.message || msg.key.fromMe) continue;
 
         const details = await extractMessageDetails(msg, socket);
         if (!details.text) continue;
@@ -1788,6 +1788,35 @@ async function bootstrap(): Promise<void> {
         res.status(500).json({
           ok: false,
           error: err?.message || 'Falha ao sincronizar conversas antigas.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/whatsapp/restart',
+    requireSameOriginClient,
+    async (_req: Request, res: Response) => {
+      try {
+        if (sock) {
+          try {
+            sock.end(undefined);
+          } catch {}
+          sock = null;
+        }
+        state.status = 'connecting';
+        state.lastError = null;
+        startBaileysSession(false).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        res.json({
+          ok: true,
+          status: state.status,
+          message: 'Reiniciando sessão do WhatsApp...',
+        });
+      } catch (err: any) {
+        res.status(500).json({
+          ok: false,
+          error: err?.message || 'Erro ao reiniciar sessão.',
         });
       }
     }

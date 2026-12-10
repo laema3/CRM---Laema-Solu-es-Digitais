@@ -309,3 +309,16 @@ export async function syncOldWhatsAppChats(): Promise<{
     message: data.message || 'Conversas sincronizadas com sucesso!',
   };
 }
+
+export async function restartWhatsAppSession(): Promise<BaileysStatusResponse> {
+  const res = await fetch('/api/whatsapp/restart', {
+    method: 'POST',
+    headers: POST_HEADERS,
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Falha ao reiniciar sessão.');
+  }
+  return (await res.json()) as BaileysStatusResponse;
+}

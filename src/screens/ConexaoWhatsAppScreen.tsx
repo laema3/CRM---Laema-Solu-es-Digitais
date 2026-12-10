@@ -19,6 +19,7 @@ import {
   connectWhatsApp,
   disconnectWhatsApp,
   getWhatsAppStatus,
+  restartWhatsAppSession,
   sendWhatsAppMessage,
 } from '../services/whatsappApi';
 
@@ -160,6 +161,23 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
         err instanceof Error ? err.message : 'Erro ao desconectar sessão.',
         'warning'
       );
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRestartSession = async () => {
+    setActionLoading(true);
+    try {
+      const snapshot = await restartWhatsAppSession();
+      setWa(snapshot);
+      syncCompanyState(snapshot);
+      showToast('Reiniciando sessão do WhatsApp para retomar recebimento de chamadas...', 'success');
+      window.setTimeout(() => {
+        void pollStatus();
+      }, 2000);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao reiniciar sessão.', 'warning');
     } finally {
       setActionLoading(false);
     }
@@ -325,15 +343,27 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
               </button>
             )}
             {(isConnected || hasValidQr || isConnecting) && (
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={handleDisconnect}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-slate-300 bg-white text-red-700 hover:bg-red-50 disabled:opacity-60 text-sm font-medium whitespace-nowrap"
-              >
-                <Power className="w-4 h-4" />
-                Desconectar
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={handleRestartSession}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-60 text-sm font-medium whitespace-nowrap"
+                  title="Reiniciar sessão do WhatsApp sem perder o pareamento para retomar mensagens travadas"
+                >
+                  <RefreshCw className={`w-4 h-4 ${actionLoading ? 'animate-spin' : ''}`} />
+                  Reiniciar sessão
+                </button>
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={handleDisconnect}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-slate-300 bg-white text-red-700 hover:bg-red-50 disabled:opacity-60 text-sm font-medium whitespace-nowrap"
+                >
+                  <Power className="w-4 h-4" />
+                  Desconectar
+                </button>
+              </>
             )}
           </div>
         </div>
