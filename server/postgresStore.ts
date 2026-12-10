@@ -1,61 +1,130 @@
 import postgres from 'postgres';
 
-const DATABASE_URL =
-  process.env.DATABASE_URL ||
-  process.env.POSTGRES_URL ||
-  process.env.DATABASE_PUBLIC_URL ||
-  (process.env.PGHOST && process.env.PGUSER && process.env.PGDATABASE
-    ? `postgresql://${encodeURIComponent(process.env.PGUSER)}:${encodeURIComponent(
-        process.env.PGPASSWORD || ''
-      )}@${process.env.PGHOST}:${process.env.PGPORT || '5432'}/${encodeURIComponent(
-        process.env.PGDATABASE
-      )}`
-    : '');
+function resolveDatabaseUrl(): { url: string; sourceVar: string } {
+  if (process.env.DATABASE_URL && process.env.DATABASE_URL.trim()) {
+    return { url: process.env.DATABASE_URL.trim(), sourceVar: 'DATABASE_URL' };
+  }
+  if (process.env.DATABASE_PRIVATE_URL && process.env.DATABASE_PRIVATE_URL.trim()) {
+    return { url: process.env.DATABASE_PRIVATE_URL.trim(), sourceVar: 'DATABASE_PRIVATE_URL' };
+  }
+  if (process.env.DATABASE_PUBLIC_URL && process.env.DATABASE_PUBLIC_URL.trim()) {
+    return { url: process.env.DATABASE_PUBLIC_URL.trim(), sourceVar: 'DATABASE_PUBLIC_URL' };
+  }
+  if (process.env.POSTGRES_URL && process.env.POSTGRES_URL.trim()) {
+    return { url: process.env.POSTGRES_URL.trim(), sourceVar: 'POSTGRES_URL' };
+  }
+  if (process.env.PGHOST && process.env.PGUSER && process.env.PGDATABASE) {
+    const built = `postgresql://${encodeURIComponent(process.env.PGUSER)}:${encodeURIComponent(
+      process.env.PGPASSWORD || ''
+    )}@${process.env.PGHOST}:${process.env.PGPORT || '5432'}/${encodeURIComponent(
+      process.env.PGDATABASE
+    )}`;
+    return { url: built, sourceVar: 'PGHOST/PGUSER/PGDATABASE' };
+  }
+  return { url: '', sourceVar: 'nenhuma' };
+}
 
 let sqlClient: ReturnType<typeof postgres> | null = null;
 let pgReady = false;
+let pgLastError: string | null = null;
+let pgSourceVar = 'nenhuma';
+let pgSslModeUsed = 'none';
+let pgLastWriteAt: number | null = null;
+
+export interface PostgresDiagnostics {
+  hasEnvVar: boolean;
+  sourceVar: string;
+  connected: boolean;
+  sslMode: string;
+  lastError: string | null;
+  lastWriteAt: number | null;
+}
 
 export function hasPostgresConfig(): boolean {
-  return Boolean(DATABASE_URL && DATABASE_URL.trim().length > 0);
+  const { url } = resolveDatabaseUrl();
+  return Boolean(url && url.length > 0);
 }
 
 export function isPostgresReady(): boolean {
   return pgReady && sqlClient !== null;
 }
 
+export function getPostgresDiagnostics(): PostgresDiagnostics {
+  const { url, sourceVar } = resolveDatabaseUrl();
+  return {
+    hasEnvVar: Boolean(url && url.length > 0),
+    sourceVar: pgSourceVar !== 'nenhuma' ? pgSourceVar : sourceVar,
+    connected: pgReady && sqlClient !== null,
+    sslMode: pgSslModeUsed,
+    lastError: pgLastError,
+    lastWriteAt: pgLastWriteAt,
+  };
+}
+
+async function tryConnectWithSsl(
+  url: string,
+  sslOption: boolean | 'prefer' | { rejectUnauthorized: boolean },
+  label: string
+): Promise<ReturnType<typeof postgres>> {
+  const client = postgres(url, {
+    ssl: sslOption as any,
+    max: 5,
+    idle_timeout: 20,
+    connect_timeout: 10,
+    onnotice: () => {},
+  });
+
+  await client`
+    CREATE TABLE IF NOT EXISTS laema_crm_storage (
+      store_key TEXT PRIMARY KEY,
+      payload JSONB NOT NULL,
+      updated_at BIGINT NOT NULL
+    )
+  `;
+  pgSslModeUsed = label;
+  return client;
+}
+
 export async function initPostgresStore(): Promise<boolean> {
-  if (!hasPostgresConfig()) {
-    return false;
-  }
+  const { url, sourceVar } = resolveDatabaseUrl();
+  pgSourceVar = sourceVar;
 
-  try {
-    const isLocalhost =
-      DATABASE_URL.includes('localhost') || DATABASE_URL.includes('127.0.0.1');
-
-    sqlClient = postgres(DATABASE_URL, {
-      ssl: isLocalhost ? false : 'prefer',
-      max: 5,
-      idle_timeout: 20,
-      connect_timeout: 10,
-      onnotice: () => {},
-    });
-
-    await sqlClient`
-      CREATE TABLE IF NOT EXISTS laema_crm_storage (
-        store_key TEXT PRIMARY KEY,
-        payload JSONB NOT NULL,
-        updated_at BIGINT NOT NULL
-      )
-    `;
-
-    pgReady = true;
-    console.log('[PostgreSQL] Conectado com sucesso ao banco PostgreSQL (laema_crm_storage).');
-    return true;
-  } catch (err) {
-    console.error('[PostgreSQL] Falha ao inicializar conexão PostgreSQL:', err);
+  if (!url) {
     pgReady = false;
+    pgLastError =
+      'Variável DATABASE_URL não encontrada no serviço Node.js. Na Railway, adicione a variável DATABASE_URL = ${{Postgres.DATABASE_URL}} nas variáveis deste serviço.';
     return false;
   }
+
+  const attempts: Array<{
+    ssl: boolean | 'prefer' | { rejectUnauthorized: boolean };
+    label: string;
+  }> = [
+    { ssl: 'prefer', label: 'prefer' },
+    { ssl: { rejectUnauthorized: false }, label: 'ssl-no-verify' },
+    { ssl: false, label: 'no-ssl' },
+  ];
+
+  let lastErr: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      sqlClient = await tryConnectWithSsl(url, attempt.ssl, attempt.label);
+      pgReady = true;
+      pgLastError = null;
+      console.log(
+        `[PostgreSQL] Conectado com sucesso via ${sourceVar} (SSL: ${attempt.label}).`
+      );
+      return true;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  pgReady = false;
+  pgLastError =
+    lastErr instanceof Error ? lastErr.message : String(lastErr || 'Erro desconhecido');
+  console.error('[PostgreSQL] Falha ao inicializar conexão PostgreSQL:', pgLastError);
+  return false;
 }
 
 export async function pgGetRecord<T = unknown>(
@@ -78,6 +147,7 @@ export async function pgGetRecord<T = unknown>(
       updatedAt: Number(row.updated_at) || Date.now(),
     };
   } catch (err) {
+    pgLastError = err instanceof Error ? err.message : String(err);
     console.error(`[PostgreSQL] Erro ao ler chave "${key}":`, err);
     return null;
   }
@@ -98,8 +168,11 @@ export async function pgSetRecord(
         payload = EXCLUDED.payload,
         updated_at = EXCLUDED.updated_at
     `;
+    pgLastWriteAt = Date.now();
+    pgLastError = null;
     return true;
   } catch (err) {
+    pgLastError = err instanceof Error ? err.message : String(err);
     console.error(`[PostgreSQL] Erro ao gravar chave "${key}":`, err);
     return false;
   }

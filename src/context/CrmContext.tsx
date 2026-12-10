@@ -175,6 +175,7 @@ function mergeWhatsAppContactsIntoList(
 }
 
 const STORAGE_KEY = 'laema_crm_individual_v1';
+const CONFIG_BACKUP_STORAGE_KEY = 'laema_crm_config_backup_v1';
 
 interface ToastMessage {
   id: string;
@@ -214,6 +215,9 @@ interface CrmContextValue {
   signInWithGoogle: () => Promise<void>;
   signOutGoogle: () => Promise<void>;
   syncActiveCompanyToCloud: () => Promise<void>;
+  // JSON Backup & Restore
+  exportBackupJson: (includeOperationalData?: boolean) => void;
+  importBackupJson: (rawJson: string) => Promise<{ ok: boolean; message: string }>;
   // WhatsApp Contacts Sync
   waContactsCount: number;
   syncContactsFromWhatsApp: (
@@ -581,37 +585,111 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
   };
 }
 
+function isDefaultSeedConfig(cfg: Partial<CompanyWorkspace> | null | undefined): boolean {
+  if (!cfg) return true;
+  const sameCnpj = !cfg.cnpj || cfg.cnpj === INITIAL_COMPANY.cnpj;
+  const noLogo = !cfg.logoUrl || cfg.logoUrl.trim() === '';
+  const sameWelcome =
+    !cfg.chatbot?.welcomeMessage ||
+    cfg.chatbot.welcomeMessage === INITIAL_COMPANY.chatbot.welcomeMessage;
+  const sameOutHours =
+    !cfg.businessHours?.outOfHoursMessage ||
+    cfg.businessHours.outOfHoursMessage === INITIAL_COMPANY.businessHours.outOfHoursMessage;
+  const noCustomLabels =
+    !cfg.customMenuLabels || Object.keys(cfg.customMenuLabels).length === 0;
+  const sameFunnelCols =
+    !Array.isArray(cfg.funnelColumns) ||
+    (cfg.funnelColumns.length === INITIAL_COMPANY.funnelColumns.length &&
+      cfg.funnelColumns.every((c, i) => c.title === INITIAL_COMPANY.funnelColumns[i]?.title));
+  return (
+    sameCnpj &&
+    noLogo &&
+    sameWelcome &&
+    sameOutHours &&
+    noCustomLabels &&
+    sameFunnelCols
+  );
+}
+
 function loadInitialState(): {
   company: CompanyWorkspace;
   activeUserId: string;
   notifications: NotificationItem[];
+  configUpdatedAt: number;
+  workspaceUpdatedAt: number;
 } {
+  let parsedCompany: Partial<CompanyWorkspace> | null = null;
+  let parsedActiveUserId = INITIAL_COMPANY.users[0].id;
+  let parsedNotifications = INITIAL_NOTIFICATIONS;
+  let configUpdatedAt = 0;
+  let workspaceUpdatedAt = 0;
+
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.company) {
-        const upgradedCompany = upgradeToLSGuaratoWorkspace(parsed.company);
-        const mappedActiveId =
-          OLD_USER_ID_TO_CANONICAL[parsed.activeUserId] || parsed.activeUserId;
-        const validUserId = upgradedCompany.users.some((u) => u.id === mappedActiveId)
-          ? mappedActiveId
-          : upgradedCompany.users[0]?.id || 'usr-lazaro';
-
-        return {
-          company: upgradedCompany,
-          activeUserId: validUserId,
-          notifications: parsed.notifications || INITIAL_NOTIFICATIONS,
-        };
+        parsedCompany = parsed.company;
+        parsedActiveUserId = parsed.activeUserId || parsedActiveUserId;
+        parsedNotifications = parsed.notifications || INITIAL_NOTIFICATIONS;
+        configUpdatedAt = Number(parsed.configUpdatedAt) || 0;
+        workspaceUpdatedAt = Number(parsed.workspaceUpdatedAt) || 0;
       }
     }
   } catch {
-    // Fallback to seed data
+    // Ignore parse error on full workspace
   }
+
+  try {
+    const rawCfgBackup = localStorage.getItem(CONFIG_BACKUP_STORAGE_KEY);
+    if (rawCfgBackup) {
+      const parsedCfg = JSON.parse(rawCfgBackup) as {
+        config?: Partial<CompanyWorkspace>;
+        updatedAt?: number;
+      };
+      if (parsedCfg && parsedCfg.config && typeof parsedCfg.config === 'object') {
+        const cfgTs = Number(parsedCfg.updatedAt) || 0;
+        if (!parsedCompany || cfgTs >= configUpdatedAt) {
+          parsedCompany = {
+            ...(parsedCompany || INITIAL_COMPANY),
+            ...parsedCfg.config,
+          };
+          configUpdatedAt = Math.max(configUpdatedAt, cfgTs);
+        }
+      }
+    }
+  } catch {
+    // Ignore parse error on config backup
+  }
+
+  if (parsedCompany) {
+    const upgradedCompany = upgradeToLSGuaratoWorkspace(parsedCompany);
+    const mappedActiveId =
+      OLD_USER_ID_TO_CANONICAL[parsedActiveUserId] || parsedActiveUserId;
+    const validUserId = upgradedCompany.users.some((u) => u.id === mappedActiveId)
+      ? mappedActiveId
+      : upgradedCompany.users[0]?.id || 'usr-lazaro';
+
+    // If user already customized the company in localStorage even before timestamps were tracked, assign a protective timestamp
+    if (configUpdatedAt === 0 && !isDefaultSeedConfig(upgradedCompany)) {
+      configUpdatedAt = Date.now() - 10_000;
+    }
+
+    return {
+      company: upgradedCompany,
+      activeUserId: validUserId,
+      notifications: parsedNotifications,
+      configUpdatedAt,
+      workspaceUpdatedAt,
+    };
+  }
+
   return {
     company: INITIAL_COMPANY,
     activeUserId: INITIAL_COMPANY.users[0].id,
     notifications: INITIAL_NOTIFICATIONS,
+    configUpdatedAt: 0,
+    workspaceUpdatedAt: 0,
   };
 }
 
@@ -667,15 +745,19 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hasLoadedRemoteRef = useRef<boolean>(false);
   const hasLoadedFirestoreConfigRef = useRef<boolean>(false);
   const hasLoadedFirestoreWorkspaceRef = useRef<boolean>(false);
-  const hasRemoteConfigDocRef = useRef<boolean>(false);
+  const hasRemoteConfigDocRef = useRef<boolean>(initial.configUpdatedAt > 0);
   const hasPendingLocalConfigEditRef = useRef<boolean>(false);
   const hasPendingLocalWorkspaceEditRef = useRef<boolean>(false);
   const isApplyingRemoteRef = useRef<boolean>(false);
-  const lastRemoteUpdatedAtRef = useRef<number>(0);
-  const lastLocalMutationAtRef = useRef<number>(0);
-  const lastAppliedServerTsRef = useRef<number>(0);
-  const lastAppliedFirestoreTsRef = useRef<number>(0);
-  const lastAppliedConfigTsRef = useRef<number>(0);
+  const lastRemoteUpdatedAtRef = useRef<number>(
+    Math.max(initial.configUpdatedAt, initial.workspaceUpdatedAt)
+  );
+  const lastLocalMutationAtRef = useRef<number>(initial.configUpdatedAt);
+  const lastAppliedServerTsRef = useRef<number>(
+    Math.max(initial.configUpdatedAt, initial.workspaceUpdatedAt)
+  );
+  const lastAppliedFirestoreTsRef = useRef<number>(initial.workspaceUpdatedAt);
+  const lastAppliedConfigTsRef = useRef<number>(initial.configUpdatedAt);
   const lastSavedConfigJsonRef = useRef<string>('');
   const lastSavedOperationalJsonRef = useRef<string>('');
   const firestoreQuotaExceededRef = useRef<boolean>(false);
@@ -842,13 +924,33 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { sanitized: candidate, json };
   };
 
-  // Apply authoritative config document from Firestore (companies/dedetimax_config)
+  // Apply authoritative config document from PostgreSQL or Firestore
   const applyRemoteConfig = (
     remoteConfig: Partial<CompanyConfigPayload>,
     remoteTs: number,
     isInitialLoad: boolean
   ) => {
     if (!remoteConfig || typeof remoteConfig !== 'object') return;
+
+    const currentLocalComp = activeCompanyRef.current;
+    const localIsCustomized = !isDefaultSeedConfig(currentLocalComp);
+    const remoteIsDefaultSeed = isDefaultSeedConfig(remoteConfig);
+
+    // CRITICAL PROTECTION: Never let default seed data or an older remote config overwrite customized local settings!
+    if (localIsCustomized && remoteIsDefaultSeed) {
+      hasPendingLocalConfigEditRef.current = true;
+      return;
+    }
+
+    if (
+      lastAppliedConfigTsRef.current > 0 &&
+      remoteTs > 0 &&
+      remoteTs < lastAppliedConfigTsRef.current
+    ) {
+      // Local browser config is NEWER than remote config (e.g. after a fresh deploy or Firestore quota exhaustion)
+      hasPendingLocalConfigEditRef.current = true;
+      return;
+    }
 
     const msSinceLocalEdit = Date.now() - lastLocalMutationAtRef.current;
     if (
@@ -970,9 +1072,25 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current, remoteTs);
     }
 
-    // Only preserve local config overlay when polling ephemeral disk ('server'); PostgreSQL ('postgres') is authoritative!
+    // Preserve local config whenever:
+    // 1. Source is ephemeral disk ('server'), OR
+    // 2. Source is 'firestore' and a dedicated config doc exists, OR
+    // 3. Local config timestamp is newer than remoteTs, OR
+    // 4. Local config is customized and remote workspace has default seed config!
+    const localIsCustomized = !isDefaultSeedConfig(activeCompanyRef.current);
+    const remoteIsDefaultSeed = isDefaultSeedConfig(remoteCompany);
+    const localConfigIsNewer =
+      lastAppliedConfigTsRef.current > 0 && remoteTs < lastAppliedConfigTsRef.current;
+
     const preserveAuthoritativeConfig =
-      source === 'server' || (source === 'firestore' && hasRemoteConfigDocRef.current);
+      source === 'server' ||
+      (source === 'firestore' && hasRemoteConfigDocRef.current) ||
+      localConfigIsNewer ||
+      (localIsCustomized && remoteIsDefaultSeed);
+
+    if (localConfigIsNewer || (localIsCustomized && remoteIsDefaultSeed)) {
+      hasPendingLocalConfigEditRef.current = true;
+    }
 
     setActiveCompany((prev) => {
       const remoteUsers = Array.isArray(remoteCompany.users) ? remoteCompany.users : [];
@@ -1058,11 +1176,29 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Real-time multi-computer sync:
   // - Primary on Railway: PostgreSQL via /api/workspace (storageEngine === 'postgres') with ZERO Firebase usage or limits.
-  // - Fallback when DATABASE_URL is not configured: Firestore (companies/dedetimax_config + companies/dedetimax).
+  // - Fallback when DATABASE_URL is not configured: Server disk + localStorage auto-rehydration + Firestore fallback.
   useEffect(() => {
     let cancelled = false;
     let unsubConfig: (() => void) | null = null;
     let unsubWorkspace: (() => void) | null = null;
+
+    const pushCurrentBrowserStateToServer = () => {
+      const nowTs = Math.max(Date.now(), lastAppliedConfigTsRef.current || 0);
+      const currentComp = activeCompanyRef.current;
+      const configObj = extractCompanyConfig(currentComp);
+      const { sanitized } = buildSafeCloudWorkspaceJson(currentComp);
+      lastSavedConfigJsonRef.current = JSON.stringify(configObj);
+      lastSavedOperationalJsonRef.current = extractOperationalFingerprint(currentComp);
+      fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          config: configObj,
+          workspace: { ...sanitized, logoUrl: currentComp.logoUrl },
+          updatedAt: nowTs,
+        }),
+      }).catch(() => {});
+    };
 
     const attachFirestoreFallback = () => {
       if (cancelled || postgresBackendActiveRef.current) return;
@@ -1088,7 +1224,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 const remoteTs =
                   typeof data.clientUpdatedAt === 'number'
                     ? data.clientUpdatedAt
-                    : Date.now();
+                    : 0;
                 hasRemoteConfigDocRef.current = true;
                 applyRemoteConfig(parsedConfig, remoteTs, !wasLoaded);
               } catch (parseErr) {
@@ -1126,7 +1262,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 const remoteTs =
                   typeof data.clientUpdatedAt === 'number'
                     ? data.clientUpdatedAt
-                    : Date.now();
+                    : 0;
                 applyRemoteWorkspace(remoteCompany, remoteTs, 'firestore', !wasLoaded);
               } catch (parseErr) {
                 console.warn('[Laema Cloud Sync] Invalid workspace JSON:', parseErr);
@@ -1156,6 +1292,9 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return;
           }
 
+          const remoteTs = Number(res.updatedAt) || 0;
+          const cfgTs = Number(res.configUpdatedAt) || remoteTs;
+
           if (res.storageEngine === 'postgres') {
             postgresBackendActiveRef.current = true;
             if (unsubConfig) {
@@ -1166,9 +1305,6 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               unsubWorkspace();
               unsubWorkspace = null;
             }
-
-            const remoteTs = Number(res.updatedAt) || 0;
-            const cfgTs = Number(res.configUpdatedAt) || remoteTs;
 
             if (res.workspace && res.workspace.id) {
               applyRemoteWorkspace(res.workspace, remoteTs, 'postgres', isInitial);
@@ -1182,42 +1318,42 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             hasLoadedRemoteRef.current = true;
             setCloudSyncStatus('synced');
 
-            // If PostgreSQL is brand-new and empty on first boot, seed it once with current workspace + config
-            if (isInitial && !res.workspace && !res.config) {
-              const nowTs = Date.now();
-              const currentComp = activeCompanyRef.current;
-              const configObj = extractCompanyConfig(currentComp);
-              const { sanitized } = buildSafeCloudWorkspaceJson(currentComp);
-              lastSavedConfigJsonRef.current = JSON.stringify(configObj);
-              lastSavedOperationalJsonRef.current = extractOperationalFingerprint(currentComp);
-              fetch('/api/workspace', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  config: configObj,
-                  workspace: { ...sanitized, logoUrl: currentComp.logoUrl },
-                  updatedAt: nowTs,
-                }),
-              }).catch(() => {});
+            // If PostgreSQL is brand-new/empty OR our local browser config is newer than PostgreSQL, push local state to PostgreSQL
+            if (
+              isInitial &&
+              ((!res.workspace && !res.config) ||
+                (lastAppliedConfigTsRef.current > cfgTs &&
+                  !isDefaultSeedConfig(activeCompanyRef.current)))
+            ) {
+              pushCurrentBrowserStateToServer();
             }
             return;
           }
 
-          // Disk-only backend (AI Studio preview without DATABASE_URL): attach Firestore fallback
+          // Disk-backed server (when DATABASE_URL is not yet linked on Railway):
+          // Apply server disk config/workspace if the server disk has newer data than this browser
+          if (res.workspace && res.workspace.id && remoteTs > lastAppliedServerTsRef.current) {
+            applyRemoteWorkspace(res.workspace, remoteTs, 'server', isInitial);
+          }
+          if (
+            res.config &&
+            typeof res.config === 'object' &&
+            cfgTs > lastAppliedConfigTsRef.current
+          ) {
+            applyRemoteConfig(res.config, cfgTs, isInitial);
+          }
+
+          // AUTO-RESTORE AFTER DEPLOY: If a fresh deploy wiped the server disk (remoteTs === 0) or this browser has newer customized settings, push this browser's saved settings back to the server immediately!
+          if (
+            isInitial &&
+            (remoteTs === 0 || lastAppliedConfigTsRef.current > cfgTs) &&
+            !isDefaultSeedConfig(activeCompanyRef.current)
+          ) {
+            pushCurrentBrowserStateToServer();
+          }
+
           if (isInitial) {
             attachFirestoreFallback();
-          } else if (
-            hasLoadedFirestoreConfigRef.current &&
-            hasLoadedFirestoreWorkspaceRef.current
-          ) {
-            const remoteTs = Number(res.updatedAt) || 0;
-            if (
-              res.workspace &&
-              res.workspace.id &&
-              remoteTs > lastAppliedFirestoreTsRef.current
-            ) {
-              applyRemoteWorkspace(res.workspace, remoteTs, 'server', false);
-            }
           }
         })
         .catch(() => {
@@ -1236,7 +1372,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Push local state changes to PostgreSQL (or Firestore fallback), debounced, skipping no-ops
+  // Push local state changes to PostgreSQL (or Server Disk + Firestore fallback), debounced, skipping no-ops
   useEffect(() => {
     if (
       !hasLoadedFirestoreConfigRef.current ||
@@ -1357,7 +1493,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .then(() => setCloudSyncStatus('synced'))
           .catch((err) => handleQuotaOrWriteError(err, 'workspace'));
       }
-    }, 800);
+    }, 600);
 
     return () => clearTimeout(timer);
   }, [activeCompany]);
@@ -1381,8 +1517,23 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     activeCompanyRef.current = activeCompany;
   }, [activeCompany]);
 
-  // Persist to localStorage automatically
+  // Persist to localStorage automatically (dedicated lightweight config backup first so it NEVER hits 5MB limit)
   useEffect(() => {
+    const cfgTs = lastAppliedConfigTsRef.current || lastLocalMutationAtRef.current || Date.now();
+    const wsTs = lastAppliedServerTsRef.current || cfgTs;
+
+    try {
+      localStorage.setItem(
+        CONFIG_BACKUP_STORAGE_KEY,
+        JSON.stringify({
+          config: extractCompanyConfig(activeCompany),
+          updatedAt: cfgTs,
+        })
+      );
+    } catch {
+      // Ignore config backup error
+    }
+
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -1390,10 +1541,27 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           company: activeCompany,
           activeUserId,
           notifications,
+          configUpdatedAt: cfgTs,
+          workspaceUpdatedAt: wsTs,
         })
       );
     } catch {
-      // Ignore quota exceeded
+      // Fallback: if full workspace exceeds 5MB browser localStorage quota, store sanitized workspace
+      try {
+        const { sanitized } = buildSafeCloudWorkspaceJson(activeCompany);
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            company: { ...sanitized, logoUrl: activeCompany.logoUrl },
+            activeUserId,
+            notifications,
+            configUpdatedAt: cfgTs,
+            workspaceUpdatedAt: wsTs,
+          })
+        );
+      } catch {
+        // Ignore if still exceeded
+      }
     }
   }, [activeCompany, activeUserId, notifications]);
 
@@ -2794,6 +2962,200 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const exportBackupJson = (includeOperationalData = true) => {
+    const comp = activeCompanyRef.current;
+    const configPayload = extractCompanyConfig(comp);
+    const nowIso = new Date().toISOString();
+    const dateSlug = nowIso.slice(0, 10);
+
+    const backupObject = {
+      laemaBackupVersion: 2,
+      exportedAt: nowIso,
+      exportedTimestamp: Date.now(),
+      includeOperationalData,
+      config: {
+        ...configPayload,
+        logoUrl: comp.logoUrl,
+      },
+      workspace: includeOperationalData ? comp : undefined,
+    };
+
+    const jsonString = JSON.stringify(backupObject, null, 2);
+    const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = includeOperationalData
+      ? `laema_backup_completo_${dateSlug}.json`
+      : `laema_backup_configuracoes_${dateSlug}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    logAudit(
+      includeOperationalData
+        ? 'Exportou backup JSON completo do sistema'
+        : 'Exportou backup JSON das configurações',
+      comp.name
+    );
+    showToast(
+      includeOperationalData
+        ? 'Backup JSON completo baixado com sucesso!'
+        : 'Backup JSON das configurações baixado com sucesso!',
+      'success'
+    );
+  };
+
+  const importBackupJson = async (
+    rawJson: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (!parsed || typeof parsed !== 'object') {
+        return { ok: false, message: 'O arquivo selecionado não é um JSON válido.' };
+      }
+
+      const currentComp = activeCompanyRef.current;
+      let mergedCandidate: Partial<CompanyWorkspace>;
+
+      if (parsed.workspace && typeof parsed.workspace === 'object') {
+        mergedCandidate = {
+          ...currentComp,
+          ...parsed.workspace,
+          ...(parsed.config && typeof parsed.config === 'object' ? parsed.config : {}),
+        };
+      } else if (parsed.config && typeof parsed.config === 'object') {
+        mergedCandidate = {
+          ...currentComp,
+          ...parsed.config,
+        };
+      } else if (parsed.company && typeof parsed.company === 'object') {
+        mergedCandidate = {
+          ...currentComp,
+          ...parsed.company,
+        };
+      } else if (parsed.name || parsed.chatbot || parsed.businessHours || parsed.users) {
+        mergedCandidate = {
+          ...currentComp,
+          ...parsed,
+        };
+      } else {
+        return {
+          ok: false,
+          message:
+            'Formato de backup não reconhecido. Selecione um arquivo .json exportado pelo Laema CRM.',
+        };
+      }
+
+      const restoredCompany = upgradeToLSGuaratoWorkspace(mergedCandidate);
+      const nowTs = Date.now();
+      const configObj = extractCompanyConfig(restoredCompany);
+      const nextConfigJson = JSON.stringify(configObj);
+      const nextOperationalJson = extractOperationalFingerprint(restoredCompany);
+
+      lastLocalMutationAtRef.current = nowTs;
+      lastRemoteUpdatedAtRef.current = nowTs;
+      lastAppliedConfigTsRef.current = nowTs;
+      lastAppliedServerTsRef.current = nowTs;
+      lastAppliedFirestoreTsRef.current = nowTs;
+      lastSavedConfigJsonRef.current = nextConfigJson;
+      lastSavedOperationalJsonRef.current = nextOperationalJson;
+      hasRemoteConfigDocRef.current = true;
+      hasPendingLocalConfigEditRef.current = false;
+      hasPendingLocalWorkspaceEditRef.current = false;
+      isApplyingRemoteRef.current = true;
+
+      setActiveCompany(restoredCompany);
+      activeCompanyRef.current = restoredCompany;
+
+      // Save immediately to localStorage backup keys
+      try {
+        localStorage.setItem(
+          CONFIG_BACKUP_STORAGE_KEY,
+          JSON.stringify({
+            config: { ...configObj, logoUrl: restoredCompany.logoUrl },
+            updatedAt: nowTs,
+          })
+        );
+      } catch {}
+
+      try {
+        const { sanitized } = buildSafeCloudWorkspaceJson(restoredCompany);
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            company: { ...sanitized, logoUrl: restoredCompany.logoUrl },
+            activeUserId,
+            notifications,
+            configUpdatedAt: nowTs,
+            workspaceUpdatedAt: nowTs,
+          })
+        );
+      } catch {}
+
+      // Save immediately to backend server (/api/workspace -> PostgreSQL on Railway + server disk)
+      const { sanitized, json: workspaceJson } =
+        buildSafeCloudWorkspaceJson(restoredCompany);
+      const serverRes = await fetch('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          config: { ...configObj, logoUrl: restoredCompany.logoUrl },
+          workspace: { ...sanitized, logoUrl: restoredCompany.logoUrl },
+          updatedAt: nowTs,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+
+      if (serverRes?.storageEngine === 'postgres') {
+        postgresBackendActiveRef.current = true;
+        setCloudSyncStatus('synced');
+      } else if (!firestoreQuotaExceededRef.current) {
+        try {
+          await setDoc(
+            doc(db, 'companies', 'dedetimax_config'),
+            {
+              companyConfig: nextConfigJson,
+              clientUpdatedAt: nowTs,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          await setDoc(
+            doc(db, 'companies', 'dedetimax'),
+            {
+              companyWorkspace: workspaceJson,
+              clientUpdatedAt: nowTs,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          setCloudSyncStatus('synced');
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            firestoreQuotaExceededRef.current = true;
+          }
+        }
+      }
+
+      showToast(
+        'Backup restaurado e sincronizado com sucesso em todos os computadores!',
+        'success'
+      );
+      return {
+        ok: true,
+        message: `Backup restaurado com sucesso! Empresa "${restoredCompany.name}", ${restoredCompany.users.length} usuários, mensagens automáticas, horários e configurações foram aplicados.`,
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Falha ao ler o arquivo JSON. Verifique se o arquivo não está corrompido.',
+      };
+    }
+  };
+
   const resetAllDataToClean = () => {
     hasPendingLocalWorkspaceEditRef.current = true;
     isApplyingRemoteRef.current = false;
@@ -2843,6 +3205,8 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         signInWithGoogle,
         signOutGoogle,
         syncActiveCompanyToCloud,
+        exportBackupJson,
+        importBackupJson,
         waContactsCount,
         syncContactsFromWhatsApp,
         clearAndResyncContacts,

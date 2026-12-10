@@ -1,23 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   Building2,
   Calendar,
   CalendarClock,
   CheckCircle2,
   Clock,
+  Database,
   Download,
   FileText,
+  HardDriveDownload,
   LayoutGrid,
   Mail,
   Moon,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
   Sun,
   Tag,
   Trash2,
+  Upload,
   Zap,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
@@ -45,6 +50,7 @@ import {
 
 type ConfigTab =
   | 'empresa'
+  | 'backup'
   | 'menu'
   | 'horarios'
   | 'motivos'
@@ -55,6 +61,25 @@ type ConfigTab =
   | 'notificacoes'
   | 'lgpd'
   | 'modelos';
+
+interface ServerStorageDiagnostics {
+  storageEngine: 'postgres' | 'disk';
+  postgres: {
+    hasEnvVar: boolean;
+    sourceVar: string;
+    connected: boolean;
+    sslMode: string;
+    lastError: string | null;
+    lastWriteAt: number | null;
+    configUpdatedAt: number | null;
+    workspaceUpdatedAt: number | null;
+  };
+  disk: {
+    exists: boolean;
+    updatedAt: number | null;
+  };
+  serverTime: number;
+}
 
 export const ConfiguracoesScreen: React.FC = () => {
   const {
@@ -67,6 +92,9 @@ export const ConfiguracoesScreen: React.FC = () => {
     configInitialTab,
     clearConfigInitialTab,
     resetAllDataToClean,
+    exportBackupJson,
+    importBackupJson,
+    syncActiveCompanyToCloud,
   } = useCrm();
 
   const isMaster = activeUser.role === 'master';
@@ -74,6 +102,84 @@ export const ConfiguracoesScreen: React.FC = () => {
   const [tab, setTab] = useState<ConfigTab>('empresa');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [selectedUserFilter, setSelectedUserFilter] = useState<string>('ALL');
+
+  // Backup & Storage Diagnostics state
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [serverDiag, setServerDiag] = useState<ServerStorageDiagnostics | null>(null);
+  const [testResultMsg, setTestResultMsg] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [restoreFeedback, setRestoreFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const fetchStorageDiagnostics = async () => {
+    setDiagLoading(true);
+    try {
+      const res = await fetch('/api/workspace/diagnostics', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as ServerStorageDiagnostics;
+        setServerDiag(data);
+      }
+    } catch {
+      // Ignore error
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchStorageDiagnostics();
+  }, [tab]);
+
+  const handleTestServerPersistence = async () => {
+    setDiagLoading(true);
+    setTestResultMsg(null);
+    try {
+      await syncActiveCompanyToCloud();
+      const res = await fetch('/api/workspace/test-persistence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setTestResultMsg({
+          ok: Boolean(data.ok),
+          message: String(data.message || ''),
+        });
+      }
+      await fetchStorageDiagnostics();
+    } catch {
+      setTestResultMsg({
+        ok: false,
+        message: 'Não foi possível comunicar com o servidor para testar a gravação.',
+      });
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const handleBackupFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRestoreFeedback(null);
+    try {
+      const text = await file.text();
+      const result = await importBackupJson(text);
+      setRestoreFeedback(result);
+      await fetchStorageDiagnostics();
+    } catch {
+      setRestoreFeedback({
+        ok: false,
+        message: 'Erro ao ler o arquivo selecionado.',
+      });
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     if (configInitialTab) {
@@ -185,6 +291,7 @@ export const ConfiguracoesScreen: React.FC = () => {
     masterOnly?: boolean;
   }[] = [
     { id: 'empresa', label: 'Dados da empresa', icon: Building2 },
+    { id: 'backup', label: 'Backup JSON e Banco', icon: HardDriveDownload },
     { id: 'menu', label: 'Menu e módulos', icon: LayoutGrid, masterOnly: true },
     { id: 'horarios', label: 'Horários de atendimento', icon: Clock },
     { id: 'motivos', label: 'Motivos de fechamento', icon: CheckCircle2 },
@@ -612,14 +719,134 @@ export const ConfiguracoesScreen: React.FC = () => {
 
   return (
     <div className="p-4 lg:p-6 max-w-[1440px] mx-auto space-y-6">
-      <div>
-        <h2 className="font-display text-xl font-bold text-slate-900">
-          Configurações da empresa
-        </h2>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Personalize identidade, etiquetas, respostas rápidas, notificações, modelos e conformidade LGPD.
-        </p>
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleBackupFileSelected}
+        className="hidden"
+      />
+
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-xl font-bold text-slate-900">
+            Configurações da empresa
+          </h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Personalize identidade, etiquetas, respostas rápidas, notificações, modelos, backup JSON e banco de dados.
+          </p>
+        </div>
+
+        {/* Quick Backup & Restore Toolbar always visible at top of Configurações */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => exportBackupJson(false)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#6D28D9] text-xs font-bold transition-colors cursor-pointer"
+            title="Salva todas as configurações, mensagens automáticas, horários, usuários e módulos em um arquivo .json"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Salvar Backup Configurações (.json)
+          </button>
+          <button
+            type="button"
+            onClick={() => exportBackupJson(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+            title="Salva configurações + contatos, conversas e follow-ups em um arquivo .json"
+          >
+            <HardDriveDownload className="w-3.5 h-3.5" />
+            Backup Completo (.json)
+          </button>
+          <button
+            type="button"
+            onClick={() => backupInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+            title="Restaura todas as configurações a partir de um arquivo .json salvo antes do deploy"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Restaurar Backup (.json)
+          </button>
+        </div>
       </div>
+
+      {/* Live Database Persistence Status Banner */}
+      {serverDiag && (
+        <div
+          className={`p-4 rounded-[12px] border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+            serverDiag.postgres.connected
+              ? 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
+              : 'bg-amber-50/90 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            {serverDiag.postgres.connected ? (
+              <Database className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            )}
+            <div className="text-xs space-y-1">
+              <div className="font-bold text-sm">
+                {serverDiag.postgres.connected
+                  ? 'Banco PostgreSQL (Railway) Conectado e Ativo — Configurações 100% salvas contra novos deploys'
+                  : 'Atenção: Servidor usando disco temporário do container (DATABASE_URL ainda não vinculada ao serviço Node.js)'}
+              </div>
+              {serverDiag.postgres.connected ? (
+                <p className="text-emerald-800">
+                  Suas configurações estão sendo gravadas diretamente na tabela{' '}
+                  <code className="font-mono font-semibold">laema_crm_storage</code> do PostgreSQL via{' '}
+                  <code className="font-mono font-semibold">{serverDiag.postgres.sourceVar}</code>.
+                </p>
+              ) : (
+                <p className="text-amber-900 leading-relaxed">
+                  {serverDiag.postgres.hasEnvVar ? (
+                    <>
+                      A variável <code className="font-mono font-semibold">{serverDiag.postgres.sourceVar}</code> foi detectada, mas houve erro ao conectar:{' '}
+                      <strong>{serverDiag.postgres.lastError}</strong>.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Por que zerava no deploy:</strong> Na Railway, o banco PostgreSQL existe no projeto, mas a variável{' '}
+                      <code className="font-mono font-bold bg-amber-100 px-1 py-0.5 rounded">DATABASE_URL</code> precisa ser adicionada na aba{' '}
+                      <strong>Variables</strong> do serviço do sistema (Node.js) com o valor{' '}
+                      <code className="font-mono font-bold bg-amber-100 px-1 py-0.5 rounded">{'${{Postgres.DATABASE_URL}}'}</code>. Enquanto não vincular, use os botões{' '}
+                      <strong>Salvar Backup (.json)</strong> e <strong>Restaurar Backup (.json)</strong> acima!
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTab('backup')}
+              className="px-3 py-1.5 rounded-lg border border-current/25 bg-white/80 hover:bg-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              Ver diagnóstico detalhado
+            </button>
+          </div>
+        </div>
+      )}
+
+      {restoreFeedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
+            restoreFeedback.ok
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span>{restoreFeedback.message}</span>
+          <button
+            type="button"
+            onClick={() => setRestoreFeedback(null)}
+            className="text-xs underline opacity-75 hover:opacity-100"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Sub-navigation */}
@@ -647,6 +874,214 @@ export const ConfiguracoesScreen: React.FC = () => {
 
         {/* Active Settings Content */}
         <div className="lg:col-span-9 bg-white border border-slate-200/80 rounded-[12px] p-6">
+          {/* 0. Backup JSON e Diagnóstico do Banco de Dados */}
+          {tab === 'backup' && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900">
+                  Backup em arquivo JSON e Diagnóstico de Gravação (Railway / PostgreSQL)
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Exporte todas as configurações para um arquivo <code className="font-mono">.json</code> no seu computador e restaure com 1 clique após qualquer deploy, ou verifique a conexão direta com o PostgreSQL da Railway.
+                </p>
+              </div>
+
+              {/* Card 1: Backup & Restore JSON */}
+              <div className="p-5 rounded-[12px] bg-[#F4F6F8] border border-slate-200/90 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-display font-bold text-sm text-slate-900">
+                      1. Backup e Restauração em Arquivo (.json)
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Salve o arquivo no seu computador antes de fazer deploy e clique em &ldquo;Restaurar Backup&rdquo; caso precise recuperar tudo instantaneamente.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">
+                        Backup das Configurações
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Salva CNPJ, logomarca, mensagens de boas-vindas e fora de horário, horários, setores, usuários, senhas, módulos por usuário, abas do funil e motivos de fechamento.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => exportBackupJson(false)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#6D28D9] border border-purple-200 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Baixar Configurações (.json)
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">
+                        Backup Completo do Sistema
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Inclui todas as configurações acima + todos os contatos, histórico de conversas, cards do funil, follow-ups e cobranças.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => exportBackupJson(true)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <HardDriveDownload className="w-3.5 h-3.5" />
+                      Baixar Backup Completo (.json)
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-purple-50/60 border border-purple-200 flex flex-col justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-[#6D28D9]">
+                        Restaurar Arquivo de Backup
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-1">
+                        Selecione o arquivo <code className="font-mono">.json</code> salvo no seu computador. O sistema restaura tudo na hora e sincroniza com todos os computadores.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => backupInputRef.current?.click()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Escolher arquivo .json e Restaurar
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 2: Real-Time Database Diagnostics */}
+              <div className="p-5 rounded-[12px] border border-slate-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-display font-bold text-sm text-slate-900">
+                      2. Verificação técnica: Onde o servidor está gravando os dados agora?
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Diagnóstico em tempo real da conexão entre o servidor Node.js e o banco PostgreSQL na Railway.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={diagLoading}
+                      onClick={() => void fetchStorageDiagnostics()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`} />
+                      Atualizar status
+                    </button>
+                    <button
+                      type="button"
+                      disabled={diagLoading}
+                      onClick={() => void handleTestServerPersistence()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold cursor-pointer"
+                    >
+                      <Database className="w-3.5 h-3.5" />
+                      Testar gravação no banco agora
+                    </button>
+                  </div>
+                </div>
+
+                {testResultMsg && (
+                  <div
+                    className={`p-3.5 rounded-xl border text-xs font-semibold ${
+                      testResultMsg.ok
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-amber-50 border-amber-300 text-amber-950'
+                    }`}
+                  >
+                    {testResultMsg.message}
+                  </div>
+                )}
+
+                {serverDiag ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3.5 rounded-xl bg-[#F4F6F8] border border-slate-200/80">
+                      <div className="text-[11px] text-slate-500">Motor de gravação ativo</div>
+                      <div className="font-bold text-slate-900 mt-1">
+                        {serverDiag.storageEngine === 'postgres'
+                          ? 'PostgreSQL (Permanente)'
+                          : 'Disco do Container (Temporário)'}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#F4F6F8] border border-slate-200/80">
+                      <div className="text-[11px] text-slate-500">Variável DATABASE_URL</div>
+                      <div
+                        className={`font-bold mt-1 ${
+                          serverDiag.postgres.hasEnvVar ? 'text-emerald-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {serverDiag.postgres.hasEnvVar
+                          ? `Detectada (${serverDiag.postgres.sourceVar})`
+                          : 'Não encontrada no serviço Node.js'}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#F4F6F8] border border-slate-200/80">
+                      <div className="text-[11px] text-slate-500">Status do PostgreSQL</div>
+                      <div
+                        className={`font-bold mt-1 ${
+                          serverDiag.postgres.connected ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {serverDiag.postgres.connected
+                          ? `Conectado (SSL: ${serverDiag.postgres.sslMode})`
+                          : 'Desconectado'}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#F4F6F8] border border-slate-200/80">
+                      <div className="text-[11px] text-slate-500">Última gravação confirmada</div>
+                      <div className="font-bold text-slate-900 mt-1 tabular-nums">
+                        {serverDiag.postgres.configUpdatedAt
+                          ? new Date(serverDiag.postgres.configUpdatedAt).toLocaleString('pt-BR')
+                          : serverDiag.disk.updatedAt
+                          ? `${new Date(serverDiag.disk.updatedAt).toLocaleString('pt-BR')} (disco)`
+                          : 'Ainda não gravado'}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400">Carregando diagnóstico...</div>
+                )}
+
+                {serverDiag && !serverDiag.postgres.connected && (
+                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2">
+                    <div className="font-bold">
+                      Como conectar definitivamente o PostgreSQL na Railway em 30 segundos:
+                    </div>
+                    <ol className="list-decimal list-inside space-y-1 text-amber-900">
+                      <li>
+                        Abra o seu painel da <strong>Railway</strong> e clique no card do seu aplicativo (serviço Web / Node.js, não no card do Postgres).
+                      </li>
+                      <li>
+                        Clique na aba <strong>Variables</strong> → clique em <strong>+ New Variable</strong> (ou <strong>Add Reference</strong>).
+                      </li>
+                      <li>
+                        No nome coloque <code className="font-mono font-bold bg-amber-100 px-1.5 py-0.5 rounded">DATABASE_URL</code> e no valor selecione a referência{' '}
+                        <code className="font-mono font-bold bg-amber-100 px-1.5 py-0.5 rounded">{'${{Postgres.DATABASE_URL}}'}</code>.
+                      </li>
+                      <li>
+                        Assim que a Railway reiniciar o serviço, o aviso acima ficará <strong>Verde (PostgreSQL Conectado)</strong> e nenhum deploy futuro apagará suas configurações!
+                      </li>
+                    </ol>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 1. Dados da empresa */}
           {tab === 'empresa' && (
             <form onSubmit={handleSaveCompany} className="space-y-4 max-w-xl">

@@ -17,6 +17,8 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { registerMetaRoutes } from './server/metaIntegration.ts';
 import {
+  getPostgresDiagnostics,
+  hasPostgresConfig,
   initPostgresStore,
   isPostgresReady,
   pgGetRecord,
@@ -1388,7 +1390,12 @@ async function bootstrap(): Promise<void> {
 
   // --- Shared Workspace Sync across all computers (PostgreSQL on Railway + Disk fallback) ---
   app.get('/api/workspace', async (_req: Request, res: Response) => {
+    if (hasPostgresConfig() && !isPostgresReady()) {
+      await initPostgresStore();
+    }
     const storageEngine = isPostgresReady() ? 'postgres' : 'disk';
+    const pgDiag = getPostgresDiagnostics();
+
     try {
       if (isPostgresReady()) {
         const [wsRec, cfgRec] = await Promise.all([
@@ -1410,6 +1417,7 @@ async function bootstrap(): Promise<void> {
             updatedAt,
             configUpdatedAt: cfgRec?.updatedAt || updatedAt,
             storageEngine: 'postgres',
+            diagnostics: pgDiag,
           });
           return;
         }
@@ -1421,16 +1429,34 @@ async function bootstrap(): Promise<void> {
         res.json({
           ...parsed,
           storageEngine,
+          diagnostics: pgDiag,
         });
         return;
       }
-      res.json({ workspace: null, config: null, updatedAt: 0, storageEngine });
+      res.json({
+        workspace: null,
+        config: null,
+        updatedAt: 0,
+        configUpdatedAt: 0,
+        storageEngine,
+        diagnostics: pgDiag,
+      });
     } catch {
-      res.json({ workspace: null, config: null, updatedAt: 0, storageEngine });
+      res.json({
+        workspace: null,
+        config: null,
+        updatedAt: 0,
+        configUpdatedAt: 0,
+        storageEngine,
+        diagnostics: pgDiag,
+      });
     }
   });
 
   app.post('/api/workspace', async (req: Request, res: Response) => {
+    if (hasPostgresConfig() && !isPostgresReady()) {
+      await initPostgresStore();
+    }
     const storageEngine = isPostgresReady() ? 'postgres' : 'disk';
     try {
       const body = req.body as
@@ -1450,34 +1476,144 @@ async function bootstrap(): Promise<void> {
       }
       const updatedAt = typeof body.updatedAt === 'number' ? body.updatedAt : Date.now();
 
+      let pgSaved = false;
       if (isPostgresReady()) {
-        const tasks: Promise<boolean>[] = [];
+        const results: boolean[] = [];
         if (body.config && typeof body.config === 'object') {
-          tasks.push(pgSetRecord('company_config', body.config, updatedAt));
+          results.push(await pgSetRecord('company_config', body.config, updatedAt));
         }
         if (body.workspace && typeof body.workspace === 'object') {
-          tasks.push(pgSetRecord('company_workspace', body.workspace, updatedAt));
+          results.push(await pgSetRecord('company_workspace', body.workspace, updatedAt));
         }
-        await Promise.all(tasks);
+        pgSaved = results.length > 0 && results.every(Boolean);
       }
 
-      if (body.workspace && typeof body.workspace === 'object') {
+      // Always keep local disk cache in sync for both config-only and full workspace updates
+      try {
         fs.mkdirSync(DATA_DIR, { recursive: true });
+        let existingDisk: {
+          workspace?: Record<string, unknown> | null;
+          config?: Record<string, unknown> | null;
+          updatedAt?: number;
+          configUpdatedAt?: number;
+        } = {};
+        if (fs.existsSync(WORKSPACE_FILE)) {
+          try {
+            existingDisk = JSON.parse(fs.readFileSync(WORKSPACE_FILE, 'utf8'));
+          } catch {}
+        }
+        const nextConfig =
+          body.config && typeof body.config === 'object'
+            ? body.config
+            : existingDisk.config || null;
+        const nextWorkspace =
+          body.workspace && typeof body.workspace === 'object'
+            ? { ...body.workspace, ...(nextConfig || {}) }
+            : existingDisk.workspace && nextConfig
+            ? { ...existingDisk.workspace, ...nextConfig }
+            : existingDisk.workspace || null;
+
         fs.writeFileSync(
           WORKSPACE_FILE,
           JSON.stringify({
-            workspace: body.workspace,
-            config: body.config || null,
+            workspace: nextWorkspace,
+            config: nextConfig,
             updatedAt,
+            configUpdatedAt:
+              body.config && typeof body.config === 'object'
+                ? updatedAt
+                : existingDisk.configUpdatedAt || updatedAt,
           }),
           'utf8'
         );
+      } catch (diskErr) {
+        console.error('[Workspace] Disk cache write warning:', diskErr);
       }
 
-      res.json({ ok: true, updatedAt, storageEngine });
+      res.json({
+        ok: true,
+        updatedAt,
+        storageEngine: isPostgresReady() && pgSaved ? 'postgres' : storageEngine,
+        diagnostics: getPostgresDiagnostics(),
+      });
     } catch {
       res.status(500).json({ error: 'Falha ao salvar workspace no servidor.' });
     }
+  });
+
+  app.get('/api/workspace/diagnostics', async (_req: Request, res: Response) => {
+    if (hasPostgresConfig() && !isPostgresReady()) {
+      await initPostgresStore();
+    }
+    const pgDiag = getPostgresDiagnostics();
+    let pgConfigUpdatedAt: number | null = null;
+    let pgWorkspaceUpdatedAt: number | null = null;
+    if (isPostgresReady()) {
+      const [cfgRec, wsRec] = await Promise.all([
+        pgGetRecord('company_config'),
+        pgGetRecord('company_workspace'),
+      ]);
+      pgConfigUpdatedAt = cfgRec?.updatedAt || null;
+      pgWorkspaceUpdatedAt = wsRec?.updatedAt || null;
+    }
+    let diskExists = false;
+    let diskUpdatedAt: number | null = null;
+    try {
+      if (fs.existsSync(WORKSPACE_FILE)) {
+        diskExists = true;
+        const parsed = JSON.parse(fs.readFileSync(WORKSPACE_FILE, 'utf8'));
+        diskUpdatedAt = Number(parsed?.updatedAt) || null;
+      }
+    } catch {}
+
+    res.json({
+      storageEngine: isPostgresReady() ? 'postgres' : 'disk',
+      postgres: {
+        ...pgDiag,
+        configUpdatedAt: pgConfigUpdatedAt,
+        workspaceUpdatedAt: pgWorkspaceUpdatedAt,
+      },
+      disk: {
+        exists: diskExists,
+        updatedAt: diskUpdatedAt,
+      },
+      serverTime: Date.now(),
+    });
+  });
+
+  app.post('/api/workspace/test-persistence', async (_req: Request, res: Response) => {
+    if (hasPostgresConfig() && !isPostgresReady()) {
+      await initPostgresStore();
+    }
+    const testTs = Date.now();
+    if (isPostgresReady()) {
+      const writeOk = await pgSetRecord(
+        'persistence_healthcheck',
+        { checkedAt: testTs, ok: true },
+        testTs
+      );
+      const readBack = await pgGetRecord<{ checkedAt?: number }>('persistence_healthcheck');
+      const verified = Boolean(writeOk && readBack?.payload?.checkedAt === testTs);
+      res.json({
+        ok: verified,
+        storageEngine: 'postgres',
+        message: verified
+          ? 'Gravação e leitura no PostgreSQL (Railway) confirmadas com sucesso! Seus dados estão 100% seguros contra novos deploys.'
+          : 'A conexão com o PostgreSQL existe, mas o teste de escrita/leitura falhou.',
+        diagnostics: getPostgresDiagnostics(),
+      });
+      return;
+    }
+
+    const pgDiag = getPostgresDiagnostics();
+    res.json({
+      ok: false,
+      storageEngine: 'disk',
+      message: pgDiag.hasEnvVar
+        ? `O banco PostgreSQL não pôde ser conectado (${pgDiag.lastError || 'erro de conexão'}). No momento o servidor está gravando apenas no disco temporário do container.`
+        : 'A variável DATABASE_URL não está vinculada a este serviço Node.js na Railway. Por isso o container usa disco temporário que zera a cada deploy. Vincule DATABASE_URL na Railway ou use o botão de Backup JSON abaixo.',
+      diagnostics: pgDiag,
+    });
   });
 
   // --- Meta (Instagram Direct & Facebook Messenger) routes ---
