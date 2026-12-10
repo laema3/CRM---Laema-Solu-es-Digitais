@@ -21,6 +21,7 @@ import {
   Search,
   Send,
   Tag,
+  User,
   UserCheck,
   X,
   ZoomIn,
@@ -1253,10 +1254,16 @@ export const CaixaEntradaScreen: React.FC = () => {
                   }`}
                 >
                   <div
-                    className="w-10 h-10 rounded-full font-bold text-xs flex items-center justify-center text-white shrink-0 shadow-2xs"
-                    style={{ backgroundColor: getContactAvatarBg(contact.name) }}
+                    className="w-10 h-10 rounded-full font-bold text-xs flex items-center justify-center text-white shrink-0 shadow-2xs overflow-hidden"
+                    style={{ backgroundColor: contact.avatarUrl ? 'transparent' : getContactAvatarBg(contact.name) }}
                   >
-                    {getInitials(contact.name)}
+                    {contact.avatarUrl ? (
+                      <img src={contact.avatarUrl} alt={contact.name} className="w-full h-full object-cover rounded-full" />
+                    ) : contact.name && !contact.name.startsWith('+') && !/^\d+$/.test(contact.name.replace(/\D/g, '')) ? (
+                      getInitials(contact.name)
+                    ) : (
+                      <User className="w-4 h-4 text-white" />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
