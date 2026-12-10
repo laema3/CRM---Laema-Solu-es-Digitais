@@ -479,15 +479,14 @@ function upgradeToLSGuaratoWorkspace(rawComp: Partial<CompanyWorkspace>): Compan
       normSector = assignedUser.sectorIds[0];
     }
 
-    const shouldReopen =
-      (needsConversationRepair || hadLegacyAssignee) && conv.status === 'finalizada';
+    const shouldReopen = false;
 
     return {
       ...conv,
       sectorId: normSector,
       assigneeId: normAssignee,
-      status: shouldReopen ? 'aberta' : conv.status,
-      unanswered: shouldReopen ? true : conv.unanswered,
+      status: conv.status,
+      unanswered: conv.unanswered,
     };
   });
 
@@ -1760,19 +1759,19 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             let nextConversations = comp.conversations;
             if (existingConv) {
               const alreadyHasMsg = existingConv.messages.some((m) => m.id === chatMsg.id);
-              nextConversations = comp.conversations.map((c) =>
-                c.id === existingConv.id
-                  ? {
-                      ...c,
-                      status: 'aberta' as const,
-                      unanswered: true,
-                      unreadCount: alreadyHasMsg ? c.unreadCount : c.unreadCount + 1,
-                      lastMessage: msg.text,
-                      lastMessageTime: timeStr,
-                      messages: alreadyHasMsg ? c.messages : [...c.messages, chatMsg],
-                    }
-                  : c
-              );
+              const updatedConv = {
+                ...existingConv,
+                status: 'aberta' as const,
+                unanswered: true,
+                unreadCount: alreadyHasMsg ? existingConv.unreadCount : existingConv.unreadCount + 1,
+                lastMessage: msg.text,
+                lastMessageTime: timeStr,
+                messages: alreadyHasMsg ? existingConv.messages : [...existingConv.messages, chatMsg],
+              };
+              nextConversations = [
+                updatedConv,
+                ...comp.conversations.filter((c) => c.id !== existingConv.id),
+              ];
             } else {
               const newConv: Conversation = {
                 id: `conv-wa-${deterministicKey}`,
