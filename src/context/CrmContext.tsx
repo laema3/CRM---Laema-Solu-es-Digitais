@@ -68,6 +68,7 @@ import {
   sendWhatsAppMessage,
   SyncedWaContact,
   syncWhatsAppContacts,
+  syncOldWhatsAppChats,
 } from '../services/whatsappApi';
 import {
   getIncomingMetaMessages,
@@ -228,6 +229,7 @@ interface CrmContextValue {
     resynced: boolean;
     error?: string;
   }>;
+  syncOldConversations: () => Promise<{ ok: boolean; total?: number; error?: string }>;
   // Automated Follow-ups
   scheduleFollowUpOnServer: (
     item: FollowUpItem
@@ -2775,6 +2777,29 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const syncOldConversations = async (): Promise<{
+    ok: boolean;
+    total?: number;
+    error?: string;
+  }> => {
+    try {
+      const res = await syncOldWhatsAppChats();
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: res.error || 'Erro ao sincronizar conversas antigas.',
+        };
+      }
+      await syncContactsFromWhatsApp(true);
+      return { ok: true, total: res.totalContacts };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || 'Falha ao sincronizar conversas antigas.',
+      };
+    }
+  };
+
   const scheduleFollowUpOnServer = async (
     item: FollowUpItem
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -3210,6 +3235,7 @@ export const CrmProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         waContactsCount,
         syncContactsFromWhatsApp,
         clearAndResyncContacts,
+        syncOldConversations,
         scheduleFollowUpOnServer,
         cancelFollowUpOnServer,
         sendFollowUpNow,

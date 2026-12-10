@@ -278,3 +278,33 @@ export async function cancelAutoFollowUp(id: string): Promise<{ ok: boolean }> {
   });
   return { ok: res.ok };
 }
+
+export async function syncOldWhatsAppChats(): Promise<{
+  ok: boolean;
+  totalContacts?: number;
+  message?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/whatsapp/sync-chats', {
+    method: 'POST',
+    headers: POST_HEADERS,
+    body: JSON.stringify({}),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    totalContacts?: number;
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: data.error || 'Não foi possível sincronizar as conversas antigas.',
+    };
+  }
+  return {
+    ok: true,
+    totalContacts: data.totalContacts,
+    message: data.message || 'Conversas sincronizadas com sucesso!',
+  };
+}

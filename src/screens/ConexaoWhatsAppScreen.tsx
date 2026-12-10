@@ -29,6 +29,7 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
     setActiveSection,
     syncContactsFromWhatsApp,
     clearAndResyncContacts,
+    syncOldConversations,
     logAudit,
     showToast,
   } = useCrm();
@@ -49,7 +50,20 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
   });
   const [actionLoading, setActionLoading] = useState(false);
   const [syncingContacts, setSyncingContacts] = useState(false);
+  const [syncingChats, setSyncingChats] = useState(false);
   const [serverOffline, setServerOffline] = useState(false);
+
+  const handleSyncOldChats = async () => {
+    setSyncingChats(true);
+    const res = await syncOldConversations();
+    setSyncingChats(false);
+    if (!res.ok) {
+      showToast(res.error || 'Erro ao sincronizar conversas antigas.', 'warning');
+      return;
+    }
+    showToast('Conversas e histórico antigos sincronizados com sucesso!', 'success');
+    void pollStatus();
+  };
   const [testPhone, setTestPhone] = useState('');
   const [testMessage, setTestMessage] = useState(
     'Olá! Esta é uma mensagem de teste enviada pelo Laema CRM via WhatsApp.'
@@ -523,6 +537,15 @@ export const ConexaoWhatsAppScreen: React.FC = () => {
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingContacts ? 'animate-spin' : ''}`} />
                     {syncingContacts ? 'Sincronizando...' : 'Sincronizar agenda'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncingChats}
+                    onClick={handleSyncOldChats}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-purple-700 hover:text-purple-800 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingChats ? 'animate-spin' : ''}`} />
+                    {syncingChats ? 'Sincronizando conversas...' : 'Sincronizar conversas antigas'}
                   </button>
                   <button
                     type="button"

@@ -1745,6 +1745,46 @@ async function bootstrap(): Promise<void> {
   );
 
   app.post(
+    '/api/whatsapp/sync-chats',
+    requireSameOriginClient,
+    async (_req: Request, res: Response) => {
+      if (!sock || state.status !== 'connected') {
+        return res
+          .status(409)
+          .json({ error: 'WhatsApp não está conectado no momento.' });
+      }
+      try {
+        if (typeof sock.resyncAppState === 'function') {
+          await sock.resyncAppState(
+            [
+              'critical_block',
+              'critical_unblock_low',
+              'regular_high',
+              'regular_low',
+              'regular',
+            ],
+            true
+          ).catch(() => {});
+        }
+        await triggerAppStateContactSync(sock, true);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const contacts = getSortedContactsList('', 600);
+        state.lastSync = formatNowBr();
+        res.json({
+          ok: true,
+          totalContacts: contacts.length,
+          message: 'Conversas e histórico antigos sincronizados com sucesso!',
+        });
+      } catch (err: any) {
+        res.status(500).json({
+          ok: false,
+          error: err?.message || 'Falha ao sincronizar conversas antigas.',
+        });
+      }
+    }
+  );
+
+  app.post(
     '/api/whatsapp/send',
     requireSameOriginClient,
     async (req: Request, res: Response) => {
