@@ -13,6 +13,7 @@ export const ContatosScreen: React.FC = () => {
     openConversationForContact,
     syncContactsFromWhatsApp,
     clearAndResyncContacts,
+    syncOldConversations,
     waContactsCount,
     showToast,
   } = useCrm();
@@ -23,6 +24,18 @@ export const ContatosScreen: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [syncingWa, setSyncingWa] = useState(false);
   const [clearingWa, setClearingWa] = useState(false);
+  const [syncingOld, setSyncingOld] = useState(false);
+
+  const handleSyncOld = async () => {
+    setSyncingOld(true);
+    const res = await syncOldConversations();
+    setSyncingOld(false);
+    if (!res.ok) {
+      showToast(res.error || 'Erro ao sincronizar conversas.', 'warning');
+      return;
+    }
+    showToast('Conversas e histórico antigos sincronizados com sucesso!', 'success');
+  };
 
   // New Contact Form
   const [name, setName] = useState('');
@@ -158,19 +171,31 @@ export const ContatosScreen: React.FC = () => {
           </button>
 
           {activeCompany.whatsapp.status === 'conectado' && (
-            <button
-              type="button"
-              disabled={syncingWa || clearingWa}
-              onClick={handleSyncWhatsAppContacts}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-[10px] border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-800 text-sm font-medium whitespace-nowrap"
-            >
-              <RefreshCw className={`w-4 h-4 ${syncingWa ? 'animate-spin' : ''}`} />
-              {syncingWa
-                ? 'Sincronizando...'
-                : waContactsCount > 0
-                ? `Sincronizar WhatsApp (${waContactsCount})`
-                : 'Sincronizar WhatsApp'}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={syncingWa || clearingWa}
+                onClick={handleSyncWhatsAppContacts}
+                className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-[10px] border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-800 text-sm font-medium whitespace-nowrap"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncingWa ? 'animate-spin' : ''}`} />
+                {syncingWa
+                  ? 'Sincronizando...'
+                  : waContactsCount > 0
+                  ? `Sincronizar WhatsApp (${waContactsCount})`
+                  : 'Sincronizar WhatsApp'}
+              </button>
+              <button
+                type="button"
+                disabled={syncingOld}
+                onClick={handleSyncOld}
+                className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-[10px] border border-purple-200 bg-purple-50 hover:bg-purple-100 disabled:opacity-60 text-purple-800 text-sm font-medium whitespace-nowrap"
+                title="Sincronizar conversas e histórico antigos do WhatsApp"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncingOld ? 'animate-spin' : ''}`} />
+                {syncingOld ? 'Sincronizando...' : 'Sincronizar conversas antigas'}
+              </button>
+            </>
           )}
           <button
             type="button"

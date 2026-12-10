@@ -40,6 +40,7 @@ export interface SyncedWaContact {
   phone: string;
   name: string;
   notify?: string;
+  avatarUrl?: string;
   source: 'agenda' | 'mensagem' | 'chat';
   updatedAt: number;
 }

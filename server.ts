@@ -71,6 +71,7 @@ interface SyncedWaContact {
   phone: string;
   name: string;
   notify?: string;
+  avatarUrl?: string;
   source: 'agenda' | 'mensagem' | 'chat';
   updatedAt: number;
 }
@@ -623,6 +624,13 @@ async function upsertContactRecord(input: {
     bestName = phone;
   }
 
+  let avatarUrl = existing?.avatarUrl;
+  if (sock && jid) {
+    try {
+      avatarUrl = await sock.profilePictureUrl(jid, 'preview').catch(() => undefined);
+    } catch {}
+  }
+
   const record: SyncedWaContact = {
     id: key,
     jid,
@@ -630,6 +638,7 @@ async function upsertContactRecord(input: {
     phone,
     name: bestName,
     notify: candidateNotify || existing?.notify,
+    avatarUrl: avatarUrl || existing?.avatarUrl,
     source:
       existing?.source === 'agenda' || input.source === 'agenda'
         ? 'agenda'
